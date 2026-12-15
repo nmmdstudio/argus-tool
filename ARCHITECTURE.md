@@ -1,0 +1,172 @@
+# Argus — System Architecture Overview
+
+## 1. Design Principles
+
+Argus is built around five core principles:
+
+1. **Native-First Performance:** Desktop clients use platform-native UI and system APIs to keep idle CPU and RAM usage minimal.
+2. **Least-Privilege Separation:** Sensitive hardware sensor reads run in an isolated privileged helper/service; the UI and tray agents run strictly in user space.
+3. **Offline-First Storage:** All historical telemetry is stored locally in SQLite using a shared schema across platforms, with no cloud database storing user metrics.
+4. **Zero-to-Low-Cost Multi-Device Sync:** Users can monitor multiple machines they own (locally or away from home) using direct LAN/VPN connections, peer-to-peer WebRTC, and an optional Pro stateless relay fallback.
+5. **Privacy-Respecting Analytics:** The only outbound analytics data is a random per-install UUID and platform type to count active devices—no personal, hardware, or usage telemetry.
+
+---
+
+## 2. High-Level System Diagram
+
+```text
++-------------------------------------------------------------------------+
+|                       DESKTOP HOST (macOS / Windows)                    |
+|                                                                         |
+|  +-----------------------+          +--------------------------------+  |
+|  |   Main Dashboard App  |          |  Menu-Bar / System-Tray Agent  |  |
+|  |   (1200x800 Window)   |          |  (Live Icons + 360x560 Popover)|  |
+|  +-----------+-----------+          +---------------+----------------+  |
+|              |                                      |                   |
+|              +------------------+-------------------+                   |
+|                                 |                                       |
+|                                 v                                       |
+|              +--------------------------------------+                   |
+|              |      Core Engine & Collector Bus     |                   |
+|              | (Polling, Ports, Export, Sync, Ping) |                   |
+|              +------+------------------------+------+                   |
+|                     |                        |                          |
+|        (XPC / Named Pipes)             (Local Read/Write)               |
+|                     |                        |                          |
+|                     v                        v                          |
+|  +---------------------------+   +-----------------------------------+  |
+|  | Privileged Sensor Helper  |   |      Local SQLite Database        |  |
+|  | (Temps, GPU/NPU, Power)   |   |  (Time-series metrics & config)   |  |
+|  +---------------------------+   +-----------------------------------+  |
+|                                                                         |
+|     | (LAN / Tailscale / P2P WebRTC / Optional Pro Relay)               |
++-----|-------------------------------------------------------------------+
+      |
+      +---> Viewer Desktops (e.g., MacBook Air) & Mobile Apps (iOS / Android)
+      |
+      +---> Minimal Analytics Endpoint ({ install_id, platform } only)
+```
+
+---
+
+## 3. macOS Architecture
+
+### Stack
+
+- **Language & UI:** Swift, SwiftUI (dashboard & popover), AppKit (menu-bar `NSStatusItem` management for reliable live stat rendering and macOS menu-bar visibility handling).
+- **Shared Package:** `ArgusCore` Swift Package containing metric models, the `Collector` protocol, SQLite persistence, and export utilities.
+
+### Components
+
+1. **Main Dashboard App (`Argus.app`)**
+   - 1200×800 SwiftUI window for historical charts, hardware breakdowns, Fleet Overview (multi-device view), port-to-project tables, package updates, and export controls.
+2. **Menu-Bar Agent**
+   - Lightweight background agent rendering live stat icons (CPU, RAM, network, temps) and a 360×560 quick-action popover.
+3. **Privileged Helper Daemon (`SMAppService`)**
+   - Minimal root-scoped helper installed on demand and accessed over **XPC**.
+   - Handles only hardware calls that require elevated permissions (e.g., Apple Silicon GPU/NPU telemetry and SMC/IOKit temperature sensors).
+
+### Telemetry & Developer APIs
+
+- **CPU / RAM / Network:** Mach host APIs (`host_statistics64`), `sysctl`, and BSD interface counters (`getifaddrs`).
+- **GPU / NPU / Thermals:** IOKit / Apple Silicon telemetry via the privileged helper.
+- **Brightness:** CoreDisplay / IOKit display services.
+- **Ports & Processes:** `libproc` (`proc_pidinfo`, `proc_pidfdinfo`) to map listening TCP/UDP sockets to PIDs, executable paths, and working directories (for port-to-project mapping).
+- **Package Updates:** Local `brew outdated --json` execution (no private Homebrew internals).
+
+### Distribution
+
+- Direct distribution outside the Mac App Store using **Developer ID signing**, Hardened Runtime, Apple **Notarization**, and Sparkle for auto-updates.
+
+---
+
+## 4. Windows Architecture
+
+### Stack
+
+- **Language & UI:** C# / .NET with **WinUI 3** (or Rust core + native WinUI/Win32 shell) for low memory overhead and native Windows 11 styling.
+- **Shared Contract:** Implements the same SQLite schema, export formats, and collector cadence as `ArgusCore`.
+
+### Components
+
+1. **Main Dashboard App**
+   - Feature-parity desktop window for historical telemetry, Fleet Overview, port management, package updates, and CSV/JSON export.
+2. **System-Tray Agent**
+   - Resident tray process displaying live stat icons and a compact flyout popover anchored to the taskbar.
+3. **Windows Sensor Service**
+   - Lightweight Windows Service communicating with the user-space app over **Named Pipes** (with ACLs restricted to the signed client).
+   - Isolates elevated hardware sensor polling from the UI process.
+
+### Telemetry & Developer APIs
+
+- **CPU / RAM:** Performance Data Helper (PDH) counters and Win32 `GlobalMemoryStatusEx`.
+- **GPU / NPU:** DXGI / PDH GPU Engine counters and Windows NPU performance counters (DirectML / Compute Device counters on Copilot+ / NPU-equipped systems).
+- **Thermals:** Hardware sensor queries via the privileged Windows Service (using a signed, kernel-safe hardware monitoring library).
+- **Brightness:** WMI (`WmiMonitorBrightness`) and Monitor Configuration API (`GetMonitorBrightness`) for external DDC/CI displays.
+- **Network:** IP Helper API (`GetIfTable2`).
+- **Ports & Processes:** `GetExtendedTcpTable` / `GetExtendedUdpTable` combined with `QueryFullProcessImageName` and process working-directory inspection.
+- **Package Updates:** Local CLI integration with `winget upgrade` and/or `scoop status`.
+
+### Distribution
+
+- Code-signed installer (**MSIX** or Inno Setup) with an integrated auto-updater, distributed directly to avoid UWP/Store sandbox restrictions on hardware sensors and process management.
+
+---
+
+## 5. Shared Data & Storage Layer
+
+Both macOS and Windows write to a local **SQLite** database in WAL (Write-Ahead Logging) mode to prevent UI stalls during concurrent reads and writes.
+
+### Retention & Downsampling
+
+- **High-Resolution Tier:** 1–2 second samples retained for the last 24 hours.
+- **Aggregated Tier:** 1-minute and 15-minute rollups (min/avg/max) retained for 30+ days to keep database size small.
+- **Export:** On-demand export to **CSV** and **JSON** using identical column/field names across platforms so external analysis scripts work seamlessly.
+
+---
+
+## 6. Multi-Device Remote Monitoring & Companion Apps
+
+Argus supports monitoring multiple user-owned machines (e.g., a Mac Studio AI server and a Windows gaming/media server) from a primary laptop (macOS/Windows) and future mobile companion apps (iOS in SwiftUI, Android in Kotlin/Jetpack Compose).
+
+### Host & Viewer Model
+
+- **Host Mode:** Any desktop running Argus can optionally enable its encrypted telemetry endpoint, serving live metrics (~1–2 KB/s JSON), recent SQLite history, and (if opted in) port controls.
+- **Viewer Mode:** Desktop and mobile clients can pair with multiple hosts and display them in a unified **Fleet Overview**.
+
+### Progressive Connection Tiers (Zero-to-Low Server Cost)
+
+1. **Tier 1 — Direct LAN & Personal Mesh VPN (MVP, $0 developer infra):**
+   - On the same local network, hosts advertise via **mDNS / Bonjour** (`_argus._tcp.local`).
+   - Away from home (5G, café Wi-Fi, etc.), viewers connect directly to the host's **Tailscale, WireGuard, or ZeroTier** private IP using the exact same TLS WebSocket/HTTPS endpoint.
+2. **Tier 2 — Peer-to-Peer WebRTC DataChannels (Post-MVP, near-$0 developer infra):**
+   - For zero-config remote access without a VPN, a lightweight serverless signaling worker (e.g., Cloudflare Worker) exchanges connection handshakes so the host and viewer establish a direct, end-to-end encrypted P2P connection via STUN/ICE hole-punching.
+   - Telemetry streams directly device-to-device without passing through developer servers.
+3. **Tier 3 — On-Demand Stateless Relay (Optional Pro Fallback):**
+   - For restrictive corporate or university firewalls (symmetric NAT) where P2P fails, an ephemeral relay (e.g., Cloudflare Durable Objects) forwards encrypted JSON packets _only while_ a viewer has the dashboard open.
+   - Zero historical data is ever stored on the relay; the host's local SQLite database remains the single source of truth.
+
+### Pairing & Permissions
+
+- **Pairing:** One-time QR code or pairing code exchanges a pinned TLS certificate fingerprint and a scoped bearer token.
+- **Permissions:** Paired viewers are read-only by default; remote port termination requires explicit opt-in on each host.
+
+---
+
+## 7. Security & Safety Model
+
+- **Scoped Process Termination:** Argus only allows killing processes owned by the current user. Stopping system or unfamiliar processes requires an explicit confirmation dialog.
+- **Minimal Privileged Surface:** The macOS XPC helper and Windows Sensor Service expose a strict, read-only telemetry allowlist—no arbitrary command execution.
+- **End-to-End Encrypted Sync:** All multi-device streams use TLS with certificate pinning and scoped tokens.
+
+---
+
+## 8. Minimal Active-Device Analytics
+
+Argus does not collect usage telemetry, crash dumps, or hardware profiles. The only outbound analytics call is a lightweight active-device heartbeat used to count total users by platform.
+
+- **Payload:** `{ "install_id": "<random-uuid-v4>", "platform": "macos | windows | ios | android" }`
+- **ID Generation:** A random UUIDv4 generated once on first launch and stored locally—never derived from hardware IDs, MAC addresses, or user accounts.
+- **Frequency:** Sent once per app launch (throttled to at most once every 24 hours).
+- **Server-Side Handling:** Upserts `(install_id, platform, last_seen_date)` without storing IP addresses, user agents, or request headers.
+- **User Control:** Users can disable the active-device ping at any time in Settings.
