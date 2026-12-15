@@ -1,0 +1,116 @@
+# =============================================================================
+# Argus — CI  [M0 SKELETON]
+# =============================================================================
+# Jobs are guarded so CI stays GREEN before the macos/ tree is scaffolded:
+# each guard prints a notice and exits 0 until its milestone lands.
+#
+#   swiftlint / swiftpm → remove guard in M1 (ArgusCore scaffold)
+#   xcodegen            → remove guard in M2 (macos/project.yml)
+#
+# TODO(ci): pin the runner to an explicit arm64 image (e.g. macos-15) once the
+#   Swift 6 / Xcode version is locked, instead of macos-latest.
+# TODO(ci): Windows + release jobs land with M4/M5 — sketches at bottom of file.
+# =============================================================================
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Least privilege; cancel superseded in-flight runs.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # SwiftLint — ArgusCore sources (M1)
+  # TODO(ci): pin the swiftlint version (brew/mint) once .swiftlint.yml lands.
+  # ---------------------------------------------------------------------------
+  swiftlint:
+    name: SwiftLint
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Lint ArgusCore
+        run: |
+          if [ ! -f macos/Packages/ArgusCore/Package.swift ]; then
+            echo "::notice::ArgusCore not scaffolded yet — skipping (remove this guard in M1)"
+            exit 0
+          fi
+          cd macos/Packages/ArgusCore && swiftlint lint --strict
+
+  # ---------------------------------------------------------------------------
+  # SwiftPM — swift build + swift test on ArgusCore (M1)
+  # ---------------------------------------------------------------------------
+  swiftpm:
+    name: SwiftPM tests (ArgusCore)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run swift test
+        run: |
+          if [ ! -f macos/Packages/ArgusCore/Package.swift ]; then
+            echo "::notice::ArgusCore not scaffolded yet — skipping (remove this guard in M1)"
+            exit 0
+          fi
+          cd macos/Packages/ArgusCore && swift test --parallel
+
+  # ---------------------------------------------------------------------------
+  # XcodeGen — regenerate .xcodeproj from project.yml and build Argus.app (M2)
+  # ---------------------------------------------------------------------------
+  xcodegen:
+    name: XcodeGen build (Argus.app)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Generate project & build (Debug, unsigned)
+        run: |
+          if [ ! -f macos/project.yml ]; then
+            echo "::notice::macos/project.yml not scaffolded yet — skipping (remove this guard in M2)"
+            exit 0
+          fi
+          cd macos
+          xcodegen generate
+          # TODO(ci): confirm the scheme name once project.yml lands (M2),
+          #   then add `xcodebuild test` + a destination matrix here.
+          xcodebuild -project Argus.xcodeproj \
+            -scheme Argus \
+            -configuration Debug \
+            -destination 'platform=macOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+# =============================================================================
+# Future jobs — uncomment as milestones land.
+#
+# TODO(ci, M4 — release): macOS release pipeline
+#   release-macos:
+#     if: startsWith(github.ref, 'refs/tags/v')
+#     runs-on: macos-latest
+#     steps:
+#       - uses: actions/checkout@v4
+#       # Developer ID signing (secrets: cert p12 + notary creds), Hardened
+#       # Runtime, notarytool submission, DMG packaging, Sparkle EdDSA-signed
+#       # appcast published to GitHub Releases or R2.
+#
+# TODO(ci, M5 — windows): Windows build & test
+#   windows:
+#     runs-on: windows-latest
+#     steps:
+#       - uses: actions/checkout@v4
+#       # dotnet restore/build/test (Argus.Core), WinUI 3 app build,
+#       # code signing (secrets) + MSIX/Inno Setup packaging.
+# =============================================================================
