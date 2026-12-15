@@ -1,0 +1,86 @@
+# Argus — XcodeGen project specification (macOS)
+#
+# Generate the .xcodeproj from this file (never edit the generated pbxproj):
+#   cd macos && xcodegen generate
+#
+# XcodeGen docs: https://github.com/yonaskolb/XcodeGen/wiki
+
+name: Argus
+
+options:
+  # TODO(M0): Replace with the real reverse-DNS prefix once the brand/domain is
+  # locked (TODO.md: "Finalize brand name, domain, and bundle/package identifiers").
+  bundleIdPrefix: com.example.argus
+  deploymentTarget:
+    macOS: "14.0" # TODO(M0): confirm minimum (SMAppService needs 13+, Swift Charts 13+)
+  createIntermediateGroups: true
+
+# Local Swift package: metric models, collectors, storage, exporters, analytics
+# (see Packages/ArgusCore). Unit tests run with `swift test` — no Xcode needed.
+packages:
+  ArgusCore:
+    path: Packages/ArgusCore
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    # TODO(M4): Developer ID signing for direct distribution outside the App Store
+    # (ARCHITECTURE.md §3 "Distribution") — set once certificates and team exist:
+    #   CODE_SIGN_IDENTITY: "Developer ID Application"
+    #   DEVELOPER_TEAM: <TEAM_ID>
+    #   ENABLE_HARDENED_RUNTIME: YES
+    #   OTHER_CODE_SIGN_FLAGS: "--timestamp"
+    # Notarization and stapling run from Scripts/ (see Scripts/README.md).
+
+targets:
+  # Single binary hosting both the menu-bar agent and the dashboard window (ADR-001).
+  ArgusApp:
+    type: application
+    platform: macOS
+    sources:
+      - ArgusApp
+    dependencies:
+      - package: ArgusCore
+      # TODO(M4): Sparkle 2 auto-updates — add the package dependency and link it:
+      #   (Sparkle repo: https://github.com/sparkle-project/Sparkle, from: "2.7.0")
+      # then set SUFeedURL + SUPublicEDKey in Info.plist (see Scripts/README.md).
+    info:
+      path: ArgusApp/Info.plist
+      properties:
+        CFBundleDisplayName: Argus
+        # Menu-bar app: no Dock icon. ArgusApp toggles NSApp.activationPolicy to
+        # .regular when the dashboard opens (ADR-001: single binary, one IPC hop).
+        LSUIElement: true
+    settings:
+      base:
+        # TODO(M0): real bundle id, e.g. com.<domain>.argus
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.argus
+
+  # Minimal privileged XPC daemon for sensors that require root (ADR-002).
+  ArgusHelper:
+    type: tool
+    platform: macOS
+    sources:
+      - ArgusHelper
+    settings:
+      base:
+        # TODO(M0): real helper bundle id, e.g. com.<domain>.argus.helper — must match
+        # HelperConstants.machServiceName in ArgusHelper/HelperProtocol.swift.
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.argus.helper
+        # TODO(M4): sign with the same team as ArgusApp; the app MUST verify the
+        # helper's code signature over XPC (see ArgusHelper/main.swift TODO) — never skip.
+
+# TODO(M4): embed ArgusHelper into Argus.app at the location SMAppService requires
+# (copy-files build phase) and register/unregister it from ArgusApp via SMAppService.
+
+schemes:
+  Argus:
+    build:
+      targets:
+        ArgusApp: all
+    run:
+      config: Debug
+    # TODO(M2): add a test action once app-level test targets exist.
+    # ArgusCore unit tests run via `swift test` in Packages/ArgusCore today.
