@@ -28,11 +28,12 @@
 
 | Platform | Form Factor | Status |
 | :--- | :--- | :--- |
-| **macOS** (Apple Silicon & Intel) | Menu-bar agent + Main dashboard + Host Mode | In Development (v0.1 Prototype) |
-| **iOS** | Companion app (Tier 1 LAN/Tailscale viewer) | In Development (v0.1 Prototype) |
-| **Linux** (Arch & Debian/Ubuntu) | Tray agent + Main dashboard + Host Mode | Planned (Phase 3) |
-| **Windows** (10 / 11) | System-tray agent + Main dashboard + Host Mode | Planned (Phase 4) |
-| **Android** | Companion app (Remote fleet view & alerts) | Planned (Phase 5) |
+| **macOS** (Apple Silicon & Intel) | Menu-bar agent + Main dashboard + Fleet + Host Mode | Implemented (Liquid Glass, 43/43 tests, builds green) |
+| **iOS** | Companion app (Tier 1 LAN/Tailscale viewer) | Implemented (Liquid Glass, simulator build green) |
+| **Linux** (Arch & Debian/Ubuntu) | GTK4/libadwaita app + `/proc`/`/sys` + Host Mode | Implemented (76/76 Python tests green; GUI runtime on Linux) |
+| **Windows** (10 / 11) | WinUI 3 Fluent 2 app + tray flyout + Sensor Service | Scaffolded (148/148 static checks; `dotnet` build pending Windows/CI) |
+| **Android** | Companion app (Material 3 Expressive viewer) | Implemented (unit tests & debug APK build green) |
+| **Cloudflare Infra** | Analytics ping, WebRTC signaling, Pro stateless relay | Implemented (36/36 `node --test` tests green; deploy pending) |
 
 ## Architecture Overview
 

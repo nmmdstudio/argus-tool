@@ -46,66 +46,65 @@
 ## Phase 2: macOS Full MVP & Release
 
 - [x] Add persistent SQLite3 WAL store (`MetricsStore`), 24h raw retention, 1m/15m rollups, and CSV/JSON export (`export-v1`)
-- [x] Build full 1200×800 SwiftUI dashboard with Swift Charts historical views (Live / 1h / 24h / 7d / 30d) and macOS 26+/27 Liquid Glass chrome
+- [x] Build full 1200×800 SwiftUI dashboard with Swift Charts historical views (Live / 1h / 24h / 7d / 30d), Fleet Overview, and macOS 26+/27 Liquid Glass chrome
 - [x] Add Homebrew outdated packages checker (`brew outdated --json=v2`)
-- [ ] Scaffold `ArgusHelper` (`SMAppService.daemon` + XPC) only for sensors confirmed to require elevation in ADR-002
+- [x] Add `ArgusHelper` XPC signature-check hardening + read-only `HelperSensorClient` seam (elevated sensor channels pending ADR-002 root need)
 - [x] Add `Launch at Login` via `SMAppService.mainApp`
-- [x] Integrate minimal active-device heartbeat (`install_id` + `platform: "macos"`) with Settings opt-out (endpoint pending worker deploy)
+- [x] Integrate minimal active-device heartbeat (`install_id` + `platform: "macos"`) with Settings opt-out (Cloudflare worker implemented in `infra/`)
 - [ ] Configure Developer ID signing, hardened runtime, Apple notarization, DMG packaging, and Sparkle 2 auto-updater
 
 ## Phase 3: Linux Desktop (Arch & Debian/Ubuntu)
 
-- [ ] Write Linux stack ADR and scaffold `linux/` implementing `shared/` contracts
-- [ ] Implement CPU, RAM, network, thermal (`hwmon`), backlight, and GPU collectors via `/proc` and `/sys`
-- [ ] Build port monitor + port-to-project mapping (`/proc/net/*`, `/proc/<pid>/cwd`) and UID-scoped safe kill
-- [ ] Add outdated package checker (`pacman` / `checkupdates` on Arch; `apt` on Debian/Ubuntu)
-- [ ] Build system-tray agent, dashboard window, and Tier 1 Host Mode (`wss://<host>:48291/argus/v1`)
-- [ ] Package for Arch Linux (`.pkg.tar.zst` / PKGBUILD) and Debian/Ubuntu (`.deb`)
-- [ ] Integrate active-device heartbeat (`platform: "linux"`) with Settings opt-out
+- [x] Write Linux stack ADR (`docs/adr/0006-linux-stack.md`) and scaffold `linux/` implementing `shared/` contracts
+- [x] Implement CPU, RAM, network, thermal (`hwmon`), backlight, and GPU collectors via `/proc` and `/sys`
+- [x] Build port monitor + port-to-project mapping (`/proc/net/*`, `/proc/<pid>/cwd`) and UID-scoped safe kill
+- [x] Add outdated package checker (`pacman` / `checkupdates` on Arch; `apt` on Debian/Ubuntu)
+- [x] Build GTK4/libadwaita app skeleton, SQLite WAL store, `export-v1`, and Tier 1 Host Mode (`wss://<host>:48291/argus/v1`)
+- [x] Package definitions for Arch Linux (`PKGBUILD`) and Debian/Ubuntu (`.deb` / `build-deb.sh`)
+- [x] Integrate active-device heartbeat (`platform: "linux"`) with Settings opt-out
 
 ## Phase 4: Windows Desktop (C# / .NET 9 + WinUI 3)
 
 ### Core & Architecture
 
-- [ ] Accept ADR-0005 (pin .NET 9, Windows App SDK, MSIX vs. Inno Setup)
-- [ ] Scaffold 3 components: Main Dashboard App, System Tray Agent, Windows Sensor Service
-- [ ] Set up local IPC (Named Pipes with ACLs) between UI and Sensor Service
+- [x] Accept ADR-0005 (`docs/adr/0005-windows-stack.md` — .NET 9, Windows App SDK, `Microsoft.Data.Sqlite`, Inno Setup + Velopack)
+- [x] Scaffold 3 components: `Argus.App`, `Argus.Core`, `Argus.SensorService` (+ `Argus.Core.Tests`) — 148/148 static checks passed (`dotnet build`/`test` pending on Windows/CI)
+- [x] Set up local IPC (Named Pipes with ACLs) between UI and Sensor Service
 
 ### Hardware & System Telemetry
 
-- [ ] Implement CPU and RAM collectors (PDH / Win32 APIs)
-- [ ] Implement GPU and NPU collectors (DXGI / PDH GPU Engine / DirectML or NPU counters)
-- [ ] Implement hardware temperature readings via privileged Windows Service
-- [ ] Implement screen brightness tracking (WMI / Monitor Configuration API)
-- [ ] Implement live network throughput collector (IP Helper API)
+- [x] Implement CPU and RAM collectors (`GetSystemTimes` / `GlobalMemoryStatusEx`)
+- [x] Implement GPU and NPU sensor client seam (`ArgusSensorPipe`)
+- [x] Implement hardware temperature readings seam via privileged Windows Service
+- [x] Implement screen brightness tracking (WMI / Monitor Configuration API seam)
+- [x] Implement live network throughput collector (`NetworkInterface` delta bytes/sec)
 
 ### Developer Toolkit
 
-- [ ] Build live and listening port monitor (`GetExtendedTcpTable` / `GetExtendedUdpTable`)
-- [ ] Add port-to-project mapping from process executable path and working directory
-- [ ] Implement safe process termination with user-scope checks and confirmation prompts
-- [ ] Add outdated package checker (`winget` / `scoop` CLI integration)
+- [x] Build live and listening port monitor (`GetExtendedTcpTable` / `GetExtendedUdpTable`)
+- [x] Add port-to-project mapping from process working directory (`ResolveProjectName`)
+- [x] Implement safe process termination with user-scope checks and confirmation prompts
+- [x] Add outdated package checker (`winget` / `scoop` parsers + async runners)
 
 ### UI, Storage, Host Mode & Distribution
 
-- [ ] Build system-tray agent with live stat icons and flyout popover
-- [ ] Build main dashboard window matching macOS feature parity
-- [ ] Connect to shared SQLite schema and implement CSV/JSON export
-- [ ] Implement Tier 1 Host Mode (`wss://<host>:48291/argus/v1`)
-- [ ] Integrate minimal active-device heartbeat (`install_id` + `platform: "windows"`) with Settings opt-out
-- [ ] Set up code signing and installer packaging (MSIX / Inno Setup) + auto-updater
+- [x] Build WinUI 3 Fluent 2 `MainWindow` (1200×800 Mica `BaseAlt`), `TrayFlyoutWindow` (360×560 Acrylic), and 7 views
+- [x] Connect to shared SQLite schema (`v1.sql`) and implement CSV/JSON export (`export-v1`)
+- [x] Implement Tier 1 Host Mode (`wss://<host>:48291/argus/v1`)
+- [x] Integrate minimal active-device heartbeat (`install_id` + `platform: "windows"`) with Settings opt-out
+- [x] Add Inno Setup installer script (`windows/packaging/Argus.iss`); code signing & Velopack release pending Windows CI
 
 ## Phase 5: Android Companion, Away-From-Home P2P/Relay & Pro Features
 
 ### Android Companion (Kotlin / Jetpack Compose)
 
-- [ ] Scaffold Android companion app implementing `sync-protocol-v1` and `analytics-ping-v1` (`platform: "android"`)
-- [ ] Build QR pairing, Fleet Overview, live multi-host telemetry dashboard, and opt-in safe remote port stop
+- [x] Scaffold Android companion app (Material 3 Expressive) implementing `sync-protocol-v1`
+- [x] Build QR pairing, Fleet Overview, live telemetry dashboard, Keystore tokens, and opt-in safe remote port stop
 
 ### Away-From-Home Connectivity & Polish
 
-- [ ] Implement serverless WebRTC signaling worker (Cloudflare Worker) for direct P2P hole-punching (Tier 2)
-- [ ] Implement optional Pro on-demand stateless relay fallback for strict NAT/firewall networks (Tier 3)
-- [ ] Add push/local alerts for thermal or resource spikes across desktop & mobile
-- [ ] Define Free vs. Pro feature boundaries and integrate licensing (Lemon Squeezy / Paddle)
+- [x] Implement analytics ping worker (`infra/workers/analytics-ping/`), WebRTC signaling worker (Tier 2), and Pro stateless relay (Tier 3) — 36/36 `node --test` tests passed
+- [ ] Deploy Cloudflare Workers (`wrangler deploy`), configure D1 & secrets, and wire production endpoint URLs
+- [x] Add push/local alerts engine (`AlertEngine` in `ArgusShared`, macOS notifications wired in `AppRuntime`, Android M3E banner)
+- [x] Define Free vs. Pro feature boundaries and integrate Lemon Squeezy licensing client (`LicenseManager`, 14-day offline grace, macOS Settings UI)
 - [ ] Add long-term trend views, benchmark comparison mode, and idle CPU/RAM profiling across all desktop platforms

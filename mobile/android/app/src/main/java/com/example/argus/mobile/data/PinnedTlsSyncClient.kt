@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import java.net.Proxy
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.SSLContext
@@ -115,6 +117,8 @@ class PinnedTlsSyncClient(
     private val clientVersion: String,
     private val clientName: String? = null,
     connectTimeoutMillis: Long = DEFAULT_CONNECT_TIMEOUT_MILLIS,
+    /** A connected link with no frame for this long is treated as lost. 0 disables the check. */
+    private val idleTimeoutMillis: Long = DEFAULT_IDLE_TIMEOUT_MILLIS,
 ) {
     private val trustManager = PinnedLeafTrustManager(host.fingerprint)
 
@@ -144,7 +148,9 @@ class PinnedTlsSyncClient(
             .connectTimeout(connectTimeoutMillis, TimeUnit.MILLISECONDS)
             .readTimeout(HANDSHAKE_GRACE_MILLIS, TimeUnit.MILLISECONDS) // handshake only; 0 after upgrade
             .writeTimeout(WRITE_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
-            .pingInterval(PING_INTERVAL_MILLIS, TimeUnit.MILLISECONDS)
+            // No WebSocket pings on purpose. Hosts stream a snapshot every second, so silence is
+            // detected by the idle watchdog below; and the macOS host (as of Argus 0.1.0) stops
+            // reading client frames, stop requests included, after it receives a ping.
             .retryOnConnectionFailure(false)
             .build()
     }
@@ -158,8 +164,28 @@ class PinnedTlsSyncClient(
     /** Latest connection state (also delivered through [events] as [SyncEvent.StateChanged]). */
     val state: StateFlow<ConnectionState> = _state.asStateFlow()
 
+    /** Why the most recent [connect] failed; null after a successful connect. */
+    @Volatile
+    var lastConnectFailure: SyncEvent.Error? = null
+        private set
+
     private val lock = Any()
     private var activeSocket: WebSocket? = null
+    private var activeAddress: String? = null
+
+    @Volatile
+    private var lastFrameNanos: Long = System.nanoTime()
+
+    private val watchdog: ScheduledExecutorService? = if (idleTimeoutMillis > 0) {
+        Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "argus-sync-watchdog").apply { isDaemon = true }
+        }.also { executor ->
+            val period = (idleTimeoutMillis / WATCHDOG_CHECKS_PER_TIMEOUT).coerceAtLeast(MIN_WATCHDOG_PERIOD_MILLIS)
+            executor.scheduleWithFixedDelay(::checkIdle, period, period, TimeUnit.MILLISECONDS)
+        }
+    } else {
+        null
+    }
 
     /**
      * Tries each address in `hosts` in order and stops at the first that opens. Returns true when
@@ -167,6 +193,7 @@ class PinnedTlsSyncClient(
      */
     suspend fun connect(): Boolean {
         closeActive(code = CLOSE_NORMAL)
+        lastConnectFailure = null
         val candidates = host.hosts.map { it.trim() }.filter { it.isNotEmpty() }
         if (candidates.isEmpty()) {
             return fail(SyncEvent.Error(SyncErrorCodes.NO_HOSTS, "This pairing has no host address."))
@@ -202,6 +229,7 @@ class PinnedTlsSyncClient(
 
     /** Releases threads and sockets. The client must not be used afterwards. */
     fun shutdown() {
+        watchdog?.shutdownNow()
         closeActive(code = CLOSE_NORMAL)
         httpClient.dispatcher.executorService.shutdown()
         httpClient.connectionPool.evictAll()
@@ -254,7 +282,7 @@ class PinnedTlsSyncClient(
         AttemptResult.Failed(SyncEvent.Error(SyncErrorCodes.UNREACHABLE, message), severity = SEVERITY_UNREACHABLE)
 
     private fun classifyHandshakeFailure(address: String, error: Throwable, response: Response?): AttemptResult.Failed {
-        if (error.hasCause<FingerprintMismatchException>() || error is SSLPeerUnverifiedException) {
+        if (error.involves<FingerprintMismatchException>() || error.involves<SSLPeerUnverifiedException>()) {
             return AttemptResult.Failed(
                 SyncEvent.Error(
                     SyncErrorCodes.FINGERPRINT_MISMATCH,
@@ -287,7 +315,11 @@ class PinnedTlsSyncClient(
 
         override fun onOpen(webSocket: WebSocket, response: Response) {
             opened = true
-            synchronized(lock) { activeSocket = webSocket }
+            lastFrameNanos = System.nanoTime()
+            synchronized(lock) {
+                activeSocket = webSocket
+                activeAddress = address
+            }
             // Viewers always introduce themselves as read-only; the host replies with what it grants.
             webSocket.send(
                 SyncFrame.Hello(
@@ -333,6 +365,7 @@ class PinnedTlsSyncClient(
     }
 
     private fun handleFrame(text: String) {
+        lastFrameNanos = System.nanoTime()
         val frame = try {
             SyncFrame.decode(text)
         } catch (_: SyncProtocolException.UnknownFrameType) {
@@ -356,6 +389,7 @@ class PinnedTlsSyncClient(
     // --- State ---------------------------------------------------------------------------
 
     private fun fail(error: SyncEvent.Error): Boolean {
+        lastConnectFailure = error
         emit(error)
         setState(ConnectionState.Disconnected(error.message))
         return false
@@ -381,18 +415,44 @@ class PinnedTlsSyncClient(
         }
     }
 
+    /**
+     * Dead-link detection. A host that is still there sends a snapshot every second; if nothing
+     * has arrived for [idleTimeoutMillis] the link is gone (host asleep, network changed) even
+     * though TCP has not noticed yet, so drop it and let the caller reconnect.
+     */
+    private fun checkIdle() {
+        val idleNanos = System.nanoTime() - lastFrameNanos
+        if (idleNanos < TimeUnit.MILLISECONDS.toNanos(idleTimeoutMillis)) return
+        val (socket, address) = synchronized(lock) {
+            val current = activeSocket ?: return
+            activeSocket = null
+            current to activeAddress
+        }
+        socket.cancel()
+        val message = "No data from ${address ?: "the host"} for ${idleTimeoutMillis / MILLIS_PER_SECOND} seconds."
+        emit(SyncEvent.Error(SyncErrorCodes.CONNECTION_LOST, message))
+        setState(ConnectionState.Disconnected(message))
+    }
+
     private fun closeActive(code: Int) {
         val socket = synchronized(lock) { activeSocket.also { activeSocket = null } } ?: return
         if (!socket.close(code, null)) socket.cancel()
     }
 
-    private inline fun <reified T : Throwable> Throwable.hasCause(): Boolean {
-        var current: Throwable? = this
-        var depth = 0
-        while (current != null && depth < MAX_CAUSE_DEPTH) {
+    /**
+     * True when [T] appears anywhere in this failure: the exception itself, its causes, or its
+     * suppressed exceptions. OkHttp tries every resolved address of a host and reports the last
+     * failure, attaching earlier ones (such as a pin mismatch on the first address) as suppressed.
+     */
+    private inline fun <reified T : Throwable> Throwable.involves(): Boolean {
+        val pending = ArrayDeque<Throwable>().apply { add(this@involves) }
+        var visited = 0
+        while (pending.isNotEmpty() && visited < MAX_THROWABLES_INSPECTED) {
+            val current = pending.removeFirst()
+            visited++
             if (current is T) return true
-            current = current.cause
-            depth++
+            current.cause?.let(pending::add)
+            pending.addAll(current.suppressed)
         }
         return false
     }
@@ -405,12 +465,17 @@ class PinnedTlsSyncClient(
 
         private const val HANDSHAKE_GRACE_MILLIS = 5_000L
         private const val WRITE_TIMEOUT_MILLIS = 10_000L
-        private const val PING_INTERVAL_MILLIS = 20_000L
+
+        /** Hosts send a snapshot every second; 15 quiet seconds means the link is dead. */
+        const val DEFAULT_IDLE_TIMEOUT_MILLIS = 15_000L
+        private const val WATCHDOG_CHECKS_PER_TIMEOUT = 3
+        private const val MIN_WATCHDOG_PERIOD_MILLIS = 50L
+        private const val MILLIS_PER_SECOND = 1_000L
         private const val EVENT_BUFFER = 256
         private const val CLOSE_NORMAL = 1000
         private const val HTTP_UNAUTHORIZED = 401
         private const val HTTP_FORBIDDEN = 403
-        private const val MAX_CAUSE_DEPTH = 16
+        private const val MAX_THROWABLES_INSPECTED = 64
 
         private const val SEVERITY_UNREACHABLE = 0
         private const val SEVERITY_UNAUTHORIZED = 1

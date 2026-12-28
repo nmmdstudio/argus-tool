@@ -251,6 +251,24 @@ public actor SyncClient {
         }
     }
 
+    /// Sends a WebSocket ping control frame (used to verify keepalive and control-frame handling).
+    public func sendPing() async throws {
+        guard let connection = activeConnection else {
+            throw SyncClientError.notConnected
+        }
+        let metadata = NWProtocolWebSocket.Metadata(opcode: .ping)
+        let context = NWConnection.ContentContext(identifier: "syncPing", metadata: [metadata])
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            connection.send(content: nil, contentContext: context, isComplete: true, completion: .contentProcessed { error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume()
+                }
+            })
+        }
+    }
+
     private func sendFrame(_ frame: SyncFrame, over connection: NWConnection) async throws {
         let data = try SyncFrame.makeEncoder().encode(frame)
         let metadata = NWProtocolWebSocket.Metadata(opcode: .text)
@@ -267,23 +285,33 @@ public actor SyncClient {
     }
 
     private func receiveMessage(over connection: NWConnection) async throws -> Data? {
-        try await withCheckedThrowingContinuation { continuation in
-            connection.receiveMessage { content, context, isComplete, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                    return
+        while true {
+            let chunk: Data? = try await withCheckedThrowingContinuation { continuation in
+                connection.receiveMessage { content, context, isComplete, error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                        return
+                    }
+                    let wsMetadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
+                    if wsMetadata?.opcode == .close {
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                    if let opcode = wsMetadata?.opcode, opcode == .ping || opcode == .pong {
+                        // Sentinel empty Data lets the loop skip control frames cleanly.
+                        continuation.resume(returning: Data())
+                        return
+                    }
+                    if content == nil && isComplete {
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                    continuation.resume(returning: content ?? Data())
                 }
-                if let wsMetadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata,
-                   wsMetadata.opcode == .close {
-                    continuation.resume(returning: nil)
-                    return
-                }
-                if content == nil && isComplete {
-                    continuation.resume(returning: nil)
-                    return
-                }
-                continuation.resume(returning: content ?? Data())
             }
+            guard let chunk else { return nil }
+            if chunk.isEmpty { continue }
+            return chunk
         }
     }
 }

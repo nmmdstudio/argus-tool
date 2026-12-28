@@ -261,8 +261,8 @@ public actor HostSyncServer {
                 Task { await self.removeConnection(id: id) }
                 return
             }
-            if let wsMetadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata,
-               wsMetadata.opcode == .close {
+            let wsMetadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
+            if wsMetadata?.opcode == .close {
                 connection.cancel()
                 Task { await self.removeConnection(id: id) }
                 return
@@ -270,8 +270,15 @@ public actor HostSyncServer {
             if let content, !content.isEmpty {
                 Task { await self.handleIncomingMessage(content, from: connection) }
             }
-            if error == nil && !(content == nil && isComplete) {
+            // Control frames (e.g. WebSocket ping/pong) arrive with nil content and
+            // isComplete == true — only treat nil+isComplete as EOF when there is no
+            // WebSocket metadata attached.
+            let isRawEOF = content == nil && isComplete && wsMetadata == nil
+            if !isRawEOF {
                 Task { await self.receiveLoop(for: connection) }
+            } else {
+                connection.cancel()
+                Task { await self.removeConnection(id: id) }
             }
         }
     }

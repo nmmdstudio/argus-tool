@@ -2,6 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!--
+        Android 17+ (API 37): finding hosts with mDNS and connecting to a LAN address need this
+        runtime permission once the app targets API 37. Older Android versions ignore it.
+    -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- QR pairing only. The app works without a camera (paste or manual entry). -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature

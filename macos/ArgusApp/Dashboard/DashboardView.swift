@@ -698,6 +698,7 @@ struct DashboardView: View {
 /// Shared settings content used by both the Dashboard "Settings" section and the macOS `Settings` scene (`⌘,`).
 struct SettingsContentView: View {
     @Bindable var runtime: AppRuntime
+    @State private var licenseKeyInput: String = ""
 
     var body: some View {
         ScrollView {
@@ -713,6 +714,107 @@ struct SettingsContentView: View {
                         Text("Starts Argus quietly in the menu bar when you sign in.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                    }
+                }
+
+                ArgusContentCard(padding: 18) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("License & Tier")
+                                .font(.headline)
+                            Spacer()
+                            Text(runtime.effectiveLicenseState.tier == .pro ? "PRO" : "FREE")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(
+                                    (runtime.effectiveLicenseState.tier == .pro ? Color.green : Color.secondary).opacity(0.18),
+                                    in: Capsule()
+                                )
+                        }
+
+                        switch runtime.effectiveLicenseState {
+                        case .free:
+                            HStack(spacing: 8) {
+                                SecureField("Lemon Squeezy License Key", text: $licenseKeyInput)
+                                    .textFieldStyle(.roundedBorder)
+                                Button(runtime.isActivatingLicense ? "Checking…" : "Activate") {
+                                    runtime.activateLicense(key: licenseKeyInput)
+                                }
+                                .argusGlassButtonStyle(prominent: true)
+                                .disabled(runtime.isActivatingLicense || licenseKeyInput.trimmingCharacters(in: .whitespaces).isEmpty)
+                            }
+                            Text("Free includes local monitoring, dev toolkit, CSV/JSON export, and LAN/Tailscale Fleet View.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        case let .pro(maskedKey, _, graceUntil):
+                            LabeledContent("Active Key", value: maskedKey)
+                                .font(.callout.monospaced())
+                            LabeledContent("Offline Grace Until", value: graceUntil.formatted(date: .abbreviated, time: .omitted))
+                                .font(.callout)
+                            Button("Deactivate License", role: .destructive) {
+                                runtime.clearLicense()
+                            }
+                            .controlSize(.small)
+                        case let .graceExpired(maskedKey):
+                            Text("Offline grace expired for \(maskedKey). Reconnect and reactivate to continue Pro features.")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                            HStack(spacing: 8) {
+                                SecureField("License Key", text: $licenseKeyInput)
+                                    .textFieldStyle(.roundedBorder)
+                                Button("Revalidate") {
+                                    runtime.activateLicense(key: licenseKeyInput)
+                                }
+                                .argusGlassButtonStyle(prominent: true)
+                            }
+                        }
+
+                        if let msg = runtime.licenseMessage {
+                            Text(msg)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                ArgusContentCard(padding: 18) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Alerts")
+                            .font(.headline)
+                        ForEach(runtime.alertRules) { rule in
+                            Toggle(isOn: Binding(
+                                get: { rule.isEnabled },
+                                set: { runtime.setAlertRuleEnabled(id: rule.id, enabled: $0) }
+                            )) {
+                                HStack {
+                                    Text(rule.name)
+                                    Text(rule.severity.rawValue.uppercased())
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(rule.severity == .critical ? .red : .orange)
+                                }
+                            }
+                        }
+
+                        if !runtime.recentAlerts.isEmpty {
+                            Divider()
+                            Text("Recent Alerts")
+                                .font(.subheadline.weight(.semibold))
+                            ForEach(runtime.recentAlerts.prefix(5)) { event in
+                                HStack {
+                                    Circle()
+                                        .fill(event.severity == .critical ? .red : .orange)
+                                        .frame(width: 6, height: 6)
+                                    Text("\(event.title): \(event.message)")
+                                        .font(.caption)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Text(event.timestamp.formatted(date: .omitted, time: .shortened))
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
                     }
                 }
 

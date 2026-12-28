@@ -4,6 +4,7 @@ import Foundation
 import Observation
 import ServiceManagement
 import UniformTypeIdentifiers
+import UserNotifications
 
 /// Central @MainActor runtime shared by the menu-bar popover, status item,
 /// dashboard window, and Settings scene (ADR-001).
@@ -64,6 +65,13 @@ final class AppRuntime {
     var launchAtLoginEnabled: Bool = false
     var analyticsOptOut: Bool = false
 
+    // Alerts & Pro Licensing (Phase 5)
+    var alertRules: [AlertRule] = AlertRule.defaults
+    var recentAlerts: [AlertEvent] = []
+    var licenseState: LicenseState = .free
+    var isActivatingLicense: Bool = false
+    var licenseMessage: String?
+
     // User actions & alerts
     var pendingSystemStop: PortEntry?
     var lastActionMessage: String?
@@ -78,6 +86,7 @@ final class AppRuntime {
     private let homebrewChecker = HomebrewChecker()
     private let metricsStore: MetricsStore
     private let hasPersistentStore: Bool
+    private var alertEngine = AlertEngine()
 
     private var telemetryTask: Task<Void, Never>?
     private var portTask: Task<Void, Never>?
@@ -138,6 +147,7 @@ final class AppRuntime {
                     await self.hostServer.broadcast(snapshot: snapshot)
                     self.connectedViewers = await self.hostServer.connectedClientCount
                 }
+                self.evaluateAlerts(snapshot: snapshot)
             }
         }
 
@@ -366,6 +376,10 @@ final class AppRuntime {
         guard hasPersistentStore else { return }
         let optOut = (try? await metricsStore.configValue(forKey: ActiveDevicePing.optOutKey)) == "true"
         analyticsOptOut = optOut
+        if let rawLicense = try? await metricsStore.configValue(forKey: LicenseManager.configKey),
+           let decoded = try? LicenseManager.decodeState(from: rawLicense) {
+            licenseState = LicenseManager.effectiveState(decoded)
+        }
         _ = await ActiveDevicePing.sendIfDue(
             endpoint: nil,
             platform: .macOS,
@@ -376,6 +390,82 @@ final class AppRuntime {
                 try? await store.setConfigValue(value, forKey: key)
             }
         )
+    }
+
+    // MARK: - Alerts & Licensing
+
+    var effectiveLicenseState: LicenseState {
+        LicenseManager.effectiveState(licenseState)
+    }
+
+    func setAlertRuleEnabled(id: String, enabled: Bool) {
+        guard let idx = alertRules.firstIndex(where: { $0.id == id }) else { return }
+        let existing = alertRules[idx]
+        alertRules[idx] = AlertRule(
+            id: existing.id,
+            name: existing.name,
+            kind: existing.kind,
+            sustainedSeconds: existing.sustainedSeconds,
+            cooldownSeconds: existing.cooldownSeconds,
+            severity: existing.severity,
+            isEnabled: enabled
+        )
+        alertEngine.rules = alertRules
+    }
+
+    private func evaluateAlerts(snapshot: SystemSnapshot) {
+        let events = alertEngine.evaluate(snapshot: snapshot, ports: ports, now: snapshot.timestamp)
+        guard !events.isEmpty else { return }
+        recentAlerts.insert(contentsOf: events, at: 0)
+        if recentAlerts.count > 20 {
+            recentAlerts.removeLast(recentAlerts.count - 20)
+        }
+        postNotifications(for: events)
+    }
+
+    private func postNotifications(for events: [AlertEvent]) {
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        let center = UNUserNotificationCenter.current()
+        for event in events {
+            let content = UNMutableNotificationContent()
+            content.title = "Argus — \(event.title)"
+            content.body = event.message
+            content.sound = event.severity == .critical ? .defaultCritical : .default
+            let request = UNNotificationRequest(identifier: event.id.uuidString, content: content, trigger: nil)
+            center.add(request) { _ in }
+        }
+    }
+
+    func activateLicense(key: String) {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isActivatingLicense else { return }
+        isActivatingLicense = true
+        licenseMessage = nil
+        Task {
+            defer { isActivatingLicense = false }
+            let instanceName = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
+            let result = await LicenseManager.activate(key: trimmed, instanceName: instanceName)
+            licenseState = result
+            if case .pro = result {
+                licenseMessage = "Argus Pro activated (14-day offline grace)."
+                if hasPersistentStore, let encoded = try? LicenseManager.encodeState(result) {
+                    try? await metricsStore.setConfigValue(encoded, forKey: LicenseManager.configKey)
+                }
+            } else {
+                licenseMessage = "License validation failed — check your key and internet connection."
+            }
+        }
+    }
+
+    func clearLicense() {
+        licenseState = .free
+        licenseMessage = "Reverted to Argus Free."
+        guard hasPersistentStore else { return }
+        Task {
+            if let encoded = try? LicenseManager.encodeState(.free) {
+                try? await metricsStore.setConfigValue(encoded, forKey: LicenseManager.configKey)
+            }
+        }
     }
 
     // MARK: - Tier 1 Host Mode

@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -248,8 +247,8 @@ public abstract record SyncFrame
 
     public sealed record Error(string Code, string Message) : SyncFrame;
 
-    /// <summary>Serialize with the canonical envelope + snapshot encoding.</summary>
-    public string EncodeToJson(long? timestampMillis = null) =>
+    /// <summary>Serialize with the canonical envelope + snapshot encoding (timestamp = now).</summary>
+    public string EncodeToJson() =>
         JsonSerializer.Serialize(this, ArgusJson.Options);
 
     /// <summary>Serialize the envelope with an explicit epoch-ms timestamp (tests).</summary>

@@ -1,15 +1,26 @@
 # =============================================================================
-# Argus — CI  [M0 SKELETON]
+# Argus — CI (multi-platform matrix)
 # =============================================================================
-# Jobs are guarded so CI stays GREEN before the macos/ tree is scaffolded:
-# each guard prints a notice and exits 0 until its milestone lands.
+# Runs on pushes and pull requests to main. Every platform scaffold builds and
+# tests in its own job so a failure is attributable to exactly one tree area.
 #
-#   swiftlint / swiftpm → remove guard in M1 (ArgusCore scaffold)
-#   xcodegen            → remove guard in M2 (macos/project.yml)
+# Job map (paths verified against the repo at authoring time):
+#   swift-core     macos-latest  macos/Packages/ArgusCore   swift test --parallel
+#   macos-app      macos-latest  macos/project.yml          XcodeGen + xcodebuild
+#   ios-companion  macos-latest  mobile/ios/project.yml     XcodeGen + xcodebuild (simulator)
+#   linux          ubuntu-latest linux/tests + packaging    unittest + bash -n + verify_static.py
+#   windows        windows-latest windows/tests             dotnet test (Release)
+#   android        ubuntu-latest mobile/android             gradlew testDebugUnitTest + assembleDebug
+#   infra          ubuntu-latest infra/tests                node --test (zero npm deps)
+#   scripts-lint   ubuntu-latest macos/Scripts, infra/scripts  bash -n (skips gracefully)
 #
-# TODO(ci): pin the runner to an explicit arm64 image (e.g. macos-15) once the
-#   Swift 6 / Xcode version is locked, instead of macos-latest.
-# TODO(ci): Windows + release jobs land with M4/M5 — sketches at bottom of file.
+# Notes:
+#   - Action versions are pinned (checkout@v4, setup-node@v4, setup-python@v5,
+#     setup-java@v4, setup-dotnet@v4, upload-artifact@v4).
+#   - The M0 skeleton's SwiftLint job is intentionally not carried over; re-add
+#     it with a pinned swiftlint version once .swiftlint.yml lands.
+#   - TODO(ci): pin macos runners to an explicit image (e.g. macos-15) once the
+#     Swift 6 / Xcode version is locked, instead of macos-latest.
 # =============================================================================
 
 name: CI
@@ -30,62 +41,38 @@ concurrency:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # SwiftLint — ArgusCore sources (M1)
-  # TODO(ci): pin the swiftlint version (brew/mint) once .swiftlint.yml lands.
+  # SwiftPM — ArgusCore build + tests (macOS)
   # ---------------------------------------------------------------------------
-  swiftlint:
-    name: SwiftLint
-    runs-on: macos-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Lint ArgusCore
-        run: |
-          if [ ! -f macos/Packages/ArgusCore/Package.swift ]; then
-            echo "::notice::ArgusCore not scaffolded yet — skipping (remove this guard in M1)"
-            exit 0
-          fi
-          cd macos/Packages/ArgusCore && swiftlint lint --strict
-
-  # ---------------------------------------------------------------------------
-  # SwiftPM — swift build + swift test on ArgusCore (M1)
-  # ---------------------------------------------------------------------------
-  swiftpm:
+  swift-core:
     name: SwiftPM tests (ArgusCore)
     runs-on: macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Run swift test
-        run: |
-          if [ ! -f macos/Packages/ArgusCore/Package.swift ]; then
-            echo "::notice::ArgusCore not scaffolded yet — skipping (remove this guard in M1)"
-            exit 0
-          fi
-          cd macos/Packages/ArgusCore && swift test --parallel
+      - name: swift test
+        run: cd macos/Packages/ArgusCore && swift test --parallel
 
   # ---------------------------------------------------------------------------
-  # XcodeGen — regenerate .xcodeproj from project.yml and build Argus.app (M2)
+  # macOS app — regenerate the Xcode project and build Argus.app (unsigned)
   # ---------------------------------------------------------------------------
-  xcodegen:
+  macos-app:
     name: XcodeGen build (Argus.app)
     runs-on: macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Install XcodeGen (if missing)
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
       - name: Generate project & build (Debug, unsigned)
         run: |
-          if [ ! -f macos/project.yml ]; then
-            echo "::notice::macos/project.yml not scaffolded yet — skipping (remove this guard in M2)"
-            exit 0
-          fi
           cd macos
           xcodegen generate
-          # TODO(ci): confirm the scheme name once project.yml lands (M2),
-          #   then add `xcodebuild test` + a destination matrix here.
           xcodebuild -project Argus.xcodeproj \
             -scheme Argus \
             -configuration Debug \
@@ -93,24 +80,160 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
-# =============================================================================
-# Future jobs — uncomment as milestones land.
-#
-# TODO(ci, M4 — release): macOS release pipeline
-#   release-macos:
-#     if: startsWith(github.ref, 'refs/tags/v')
-#     runs-on: macos-latest
-#     steps:
-#       - uses: actions/checkout@v4
-#       # Developer ID signing (secrets: cert p12 + notary creds), Hardened
-#       # Runtime, notarytool submission, DMG packaging, Sparkle EdDSA-signed
-#       # appcast published to GitHub Releases or R2.
-#
-# TODO(ci, M5 — windows): Windows build & test
-#   windows:
-#     runs-on: windows-latest
-#     steps:
-#       - uses: actions/checkout@v4
-#       # dotnet restore/build/test (Argus.Core), WinUI 3 app build,
-#       # code signing (secrets) + MSIX/Inno Setup packaging.
-# =============================================================================
+  # ---------------------------------------------------------------------------
+  # iOS companion — regenerate and build ArgusMobile for the simulator
+  # ---------------------------------------------------------------------------
+  ios-companion:
+    name: XcodeGen build (ArgusMobile, iOS Simulator)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen (if missing)
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Generate project & build (iOS Simulator, unsigned)
+        run: |
+          cd mobile/ios
+          xcodegen generate
+          xcodebuild -project ArgusMobile.xcodeproj \
+            -scheme ArgusMobile \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+  # ---------------------------------------------------------------------------
+  # Linux — Python unit tests, debian script lint, and the Windows scaffold's
+  # static verifier (runs here on ubuntu because it is pure-stdlib Python).
+  # ---------------------------------------------------------------------------
+  linux:
+    name: Linux (unit tests + packaging + static checks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Unit tests
+        run: PYTHONPATH=linux python3 -m unittest discover -s linux/tests -v
+
+      - name: Debian build script syntax
+        run: bash -n linux/packaging/debian/build-deb.sh
+
+      - name: Windows scaffold static verification
+        # verify_static.py check #5 attributes *uncommitted working-tree*
+        # changes to a local task; on a clean CI checkout that single check
+        # always reports "this task's changes are visible to git". Tolerate
+        # that one known failure only — any other failure still fails the job.
+        run: |
+          if [ ! -f windows/tools/verify_static.py ]; then
+            echo "::notice::windows/tools/verify_static.py not present yet — skipping"
+            exit 0
+          fi
+          set +e
+          output="$(python3 windows/tools/verify_static.py 2>&1)"
+          status=$?
+          set -e
+          printf '%s\n' "$output"
+          if [ "$status" -eq 0 ]; then
+            exit 0
+          fi
+          failures="$(printf '%s\n' "$output" | grep '^  - ' || true)"
+          failure_count="$(printf '%s\n' "$failures" | grep -c . || true)"
+          if [ "$failure_count" -eq 1 ] && printf '%s' "$failures" | grep -q 'visible to git'; then
+            echo "::notice::verify_static.py repo-scope check is meaningless on a clean CI checkout — tolerated (all other checks passed)"
+            exit 0
+          fi
+          exit "$status"
+
+  # ---------------------------------------------------------------------------
+  # Windows — .NET tests (Release)
+  # ---------------------------------------------------------------------------
+  windows:
+    name: Windows (.NET tests)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+
+      - name: dotnet test (Argus.Core.Tests)
+        run: dotnet test windows/tests/Argus.Core.Tests/Argus.Core.Tests.csproj --configuration Release
+
+  # ---------------------------------------------------------------------------
+  # Android — unit tests + debug build via the Gradle wrapper
+  # ---------------------------------------------------------------------------
+  android:
+    name: Android (unit tests + assembleDebug)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Gradle test + assemble
+        run: |
+          cd mobile/android
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug
+
+  # ---------------------------------------------------------------------------
+  # Infra — Cloudflare Workers test suites (Node built-in runner, zero deps)
+  # ---------------------------------------------------------------------------
+  infra:
+    name: Infra workers (node --test)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: node --test
+        run: node --test infra/tests/*.test.mjs
+
+  # ---------------------------------------------------------------------------
+  # Shell scripts — syntax-check every repo shell script. Skips gracefully
+  # with a notice while macos/Scripts/ and infra/scripts/ are still empty
+  # during parallel development.
+  # ---------------------------------------------------------------------------
+  scripts-lint:
+    name: Shell script syntax (bash -n)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: bash -n macos/Scripts/*.sh infra/scripts/*.sh
+        run: |
+          shopt -s nullglob
+          scripts=(macos/Scripts/*.sh infra/scripts/*.sh)
+          if [ ${#scripts[@]} -eq 0 ]; then
+            echo "::notice::No shell scripts yet under macos/Scripts/ or infra/scripts/ — skipping gracefully during parallel development"
+            exit 0
+          fi
+          for script in "${scripts[@]}"; do
+            echo "checking $script"
+            bash -n "$script"
+          done
+          echo "OK: ${#scripts[@]} script(s) passed bash -n"

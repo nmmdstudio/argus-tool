@@ -62,9 +62,14 @@ public static class MetricsExporter
         return builder.ToString();
     }
 
-    /// <summary>UTC ISO-8601 with a trailing <c>Z</c> (export-v1 §3 recommendation).</summary>
+    /// <summary>
+    /// UTC ISO-8601 with a trailing <c>Z</c> and fixed millisecond precision —
+    /// the export-v1 §3 recommended shape ("2026-12-15T12:34:56.789Z").
+    /// Milliseconds are always printed so timestamps stay sortable and
+    /// deterministic across hosts.
+    /// </summary>
     public static string FormatTimestamp(DateTimeOffset timestamp) =>
-        timestamp.ToUniversalTime().UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.FFF'Z'", Invariant);
+        timestamp.ToUniversalTime().UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", Invariant);
 
     /// <summary>
     /// Wrap snapshots in the canonical export-v1 JSON envelope so files from

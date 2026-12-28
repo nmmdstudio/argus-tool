@@ -387,4 +387,47 @@ struct SyncLoopbackTests {
         #expect(gotPorts)
         #expect(gotStopRejected)
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func hostKeepsHandlingFramesAfterWebSocketPing() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("argus-sync-ping-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = HostSyncServer(port: 0, storageDirectory: tempDir, hostDisplayName: "Ping Mac")
+        try await server.start(advertiseBonjour: false, candidateHostsOverride: ["127.0.0.1"])
+        defer { Task { await server.stop() } }
+
+        let payload = try #require(await server.pairingPayload())
+        let client = SyncClient()
+        let events = await client.connect(
+            hosts: payload.hosts,
+            port: payload.port,
+            fingerprint: payload.fp,
+            token: payload.tok,
+            perHostTimeout: .seconds(5)
+        )
+
+        var stopResults = 0
+        for await event in events {
+            switch event {
+            case .stateChanged(.connected):
+                try await client.sendPing()
+                try await client.sendStopRequest(pid: 1111, port: 3000)
+                try await client.sendPing()
+                try await client.sendStopRequest(pid: 2222, port: 3001)
+            case .stopResult:
+                stopResults += 1
+                if stopResults == 2 {
+                    await client.disconnect()
+                }
+            case let .stateChanged(.failed(msg)):
+                Issue.record("Ping loopback sync failed: \(msg)")
+                break
+            default:
+                break
+            }
+            if stopResults == 2 { break }
+        }
+        #expect(stopResults == 2)
+    }
 }

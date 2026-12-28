@@ -1,5 +1,3 @@
-using System.Globalization;
-using System.Text;
 using Argus.Core.Models;
 using Microsoft.Data.Sqlite;
 
@@ -364,13 +362,27 @@ public sealed class MetricsStore : IAsyncDisposable
 
         lock (_snapshotBuffer)
         {
-            // Only snapshots that were part of the flushed batch leave the ring.
-            while (_snapshotBuffer.Count > 0 && drained.Contains(_snapshotBuffer.Peek()))
+            // Only snapshots that were part of the flushed batch leave the
+            // ring; comparison is by reference so a value-equal snapshot
+            // recorded during the flush is never dropped.
+            while (_snapshotBuffer.Count > 0 && ContainsReference(drained, _snapshotBuffer.Peek()))
             {
                 _snapshotBuffer.Dequeue();
             }
         }
         return drained.Length;
+    }
+
+    private static bool ContainsReference(SystemSnapshot[] snapshots, SystemSnapshot snapshot)
+    {
+        foreach (var candidate in snapshots)
+        {
+            if (ReferenceEquals(candidate, snapshot))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     // MARK: Rollups & retention

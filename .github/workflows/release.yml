@@ -1,0 +1,187 @@
+# =============================================================================
+# Argus — Release (tagged platform builds + optional infra deploy)
+# =============================================================================
+# Triggers:
+#   - push of a tag matching `v*`  → release-macos / release-linux / release-windows
+#   - workflow_dispatch (manual)   → deploy-infra only, and only when the
+#                                    `deploy_infra` input is checked
+#
+# Required repository secrets (Settings → Secrets and variables → Actions).
+# NEVER hardcode secrets in this file; every secret is mapped via `${{ }}`.
+#
+#   macOS (release-macos) — gated cleanly: the job skips with a notice until
+#   these are configured (M4):
+#     APPLE_TEAM_ID           Developer Portal team ID
+#     APPLE_CERT_P12          base64-encoded "Developer ID Application" .p12
+#     APPLE_CERT_PASSWORD     password for the .p12
+#     APPLE_NOTARY_APPLE_ID   Apple ID used for notarytool
+#     APPLE_NOTARY_PASSWORD   app-specific password for notarytool
+#     SPARKLE_PRIVATE_KEY     Sparkle EdDSA private key (appcast signing)
+#
+#   Windows (release-windows) — signing placeholder, not yet wired into a
+#   sign step (lands with the windows/packaging tooling):
+#     WINDOWS_CERT_P12        base64-encoded code-signing .p12/.pfx
+#     WINDOWS_CERT_PASSWORD   password for the certificate
+#
+#   Infra (deploy-infra):
+#     CLOUDFLARE_API_TOKEN    Cloudflare Workers deploy token
+#     CLOUDFLARE_ACCOUNT_ID   Cloudflare account ID
+# =============================================================================
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      deploy_infra:
+        description: "Deploy the Cloudflare Workers under infra/"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # macOS — XcodeGen, then sign + notarize + DMG + Sparkle appcast.
+  # Scripts live in macos/Scripts/ and are run from macos/ (see its README).
+  # ---------------------------------------------------------------------------
+  release-macos:
+    name: macOS (sign, notarize, DMG, appcast)
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-latest
+    permissions:
+      contents: write # sparkle-appcast.sh may publish the appcast to GitHub Releases
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen (if missing)
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Generate Xcode project
+        run: cd macos && xcodegen generate
+
+      - name: Sign, notarize, package, and publish appcast
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+          APPLE_NOTARY_PASSWORD: ${{ secrets.APPLE_NOTARY_PASSWORD }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          # Gate cleanly until the signing secrets are configured (M4).
+          if [ -z "$APPLE_TEAM_ID" ] || [ -z "$APPLE_CERT_P12" ] || [ -z "$APPLE_CERT_PASSWORD" ]; then
+            echo "::notice::Apple signing secrets not configured (APPLE_TEAM_ID / APPLE_CERT_P12 / APPLE_CERT_PASSWORD) — skipping the signed macOS release. Set the repo secrets before tagging."
+            exit 0
+          fi
+          cd macos
+          for script in Scripts/sign-and-notarize.sh Scripts/make-dmg.sh Scripts/sparkle-appcast.sh; do
+            if [ ! -f "$script" ]; then
+              echo "::warning::$script does not exist yet (M4) — skipping"
+              continue
+            fi
+            echo "==> $script"
+            bash "$script"
+          done
+
+  # ---------------------------------------------------------------------------
+  # Linux — build the .deb and upload it as a workflow artifact.
+  # ---------------------------------------------------------------------------
+  release-linux:
+    name: Linux (.deb package)
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build .deb
+        run: |
+          cd linux/packaging/debian
+          mkdir -p dist
+          ./build-deb.sh dist
+
+      - name: Upload .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: argus-linux-deb
+          path: linux/packaging/debian/dist/*.deb
+
+  # ---------------------------------------------------------------------------
+  # Windows — publish Argus.Core, Argus.SensorService, and Argus.App.
+  # Code signing is a documented placeholder until the packaging tooling lands.
+  # ---------------------------------------------------------------------------
+  release-windows:
+    name: Windows (publish Argus.Core / Argus.SensorService / Argus.App)
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+
+      - name: Publish projects
+        env:
+          # Signing placeholder — consumed by a future sign step; see the
+          # header comment for the expected secret names.
+          WINDOWS_CERT_P12: ${{ secrets.WINDOWS_CERT_P12 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          dotnet publish windows/src/Argus.Core/Argus.Core.csproj --configuration Release --output artifacts/win/Argus.Core
+          dotnet publish windows/src/Argus.SensorService/Argus.SensorService.csproj --configuration Release --output artifacts/win/Argus.SensorService
+          dotnet publish windows/src/Argus.App/Argus.App.csproj --configuration Release --output artifacts/win/Argus.App
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: argus-windows
+          path: artifacts/win/
+
+  # ---------------------------------------------------------------------------
+  # Infra — manual-only deploy of the Cloudflare Workers via deploy-all.sh.
+  # ---------------------------------------------------------------------------
+  deploy-infra:
+    name: Deploy Cloudflare Workers (infra/)
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_infra == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run infra/scripts/deploy-all.sh
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::notice::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID not configured — skipping infra deploy"
+            exit 0
+          fi
+          if [ ! -f infra/scripts/deploy-all.sh ]; then
+            echo "::warning::infra/scripts/deploy-all.sh does not exist yet — skipping infra deploy"
+            exit 0
+          fi
+          # deploy-all.sh is expected to invoke wrangler itself (e.g. via npx).
+          bash infra/scripts/deploy-all.sh
