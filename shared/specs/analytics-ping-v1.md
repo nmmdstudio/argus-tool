@@ -1,6 +1,6 @@
 # Spec: Active-Device Analytics Ping v1 (`analytics-v1`)
 
-> **Status:** Draft — resolve TODOs before M4 (macOS heartbeat integration).
+> **Status:** Draft — resolve TODOs before Phase 2 (macOS heartbeat integration).
 > **Canonical reference:** `ARCHITECTURE.md` §8 — the payload is `{ install_id, platform }` and **nothing else**.
 
 ## 1. Purpose
@@ -13,7 +13,7 @@ Count active installs by platform. This is the **only** outbound analytics call 
 POST <endpoint>/v1/ping
 Content-Type: application/json
 
-{ "install_id": "<uuid-v4>", "platform": "macos | windows | ios | android" }
+{ "install_id": "<uuid-v4>", "platform": "macos | linux | windows | ios | android" }
 
 → 204 No Content
 ```
@@ -50,6 +50,6 @@ Content-Type: application/json
 
 ## 8. Acceptance Checklist
 
-- [ ] Payload verified from both platforms via unit test fixtures.
+- [ ] Payload verified from all platforms via unit test fixtures.
 - [ ] `last_seen_date` is a DATE (day granularity), not a timestamp.
 - [ ] Worker code lives in `infra/` and is reviewed against §5's "nothing else" rule.

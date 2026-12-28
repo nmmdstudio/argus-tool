@@ -1,0 +1,66 @@
+# Argus Mobile — XcodeGen project specification (iOS companion viewer)
+#
+# Generate the .xcodeproj from this file (never edit the generated pbxproj):
+#   cd mobile/ios && xcodegen generate
+#
+# Build check (no signing needed):
+#   xcodebuild -project ArgusMobile.xcodeproj -scheme ArgusMobile -sdk iphonesimulator \
+#     -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+
+name: ArgusMobile
+
+options:
+  bundleIdPrefix: com.example.argus
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+
+# Shared Swift package owned by the macOS app. The viewer links ONLY the
+# iOS-compatible `ArgusShared` product (models, sync-v1 frames, TLS pinning,
+# SyncClient, Bonjour browser) — never the macOS-only `ArgusCore` product.
+packages:
+  ArgusCore:
+    path: ../../macos/Packages/ArgusCore
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  ArgusMobile:
+    type: application
+    platform: iOS
+    sources:
+      - ArgusMobile
+    dependencies:
+      - package: ArgusCore
+        product: ArgusShared
+    info:
+      path: ArgusMobile/Info.plist
+      properties:
+        CFBundleDisplayName: Argus
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSCameraUsageDescription: Scan pairing QR codes from Argus on your Mac.
+        NSLocalNetworkUsageDescription: Discover and connect to Argus hosts on your local network.
+        NSBonjourServices:
+          - _argus._tcp
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    settings:
+      base:
+        # Placeholder prefix, matching macos/project.yml until the real bundle id is locked.
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.argus.mobile
+
+schemes:
+  ArgusMobile:
+    build:
+      targets:
+        ArgusMobile: all
+    run:
+      config: Debug

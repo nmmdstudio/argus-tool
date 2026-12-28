@@ -1,6 +1,6 @@
 # Argus
 
-**Argus** is a lightweight, offline-first system monitor and developer utility for **macOS** and **Windows**, with planned **iOS** and **Android** companion apps. Named after *Argus Panoptes*, the hundred-eyed watchman of Greek mythology, it combines real-time hardware telemetry, developer port controls, and private multi-device monitoring in a single low-overhead tool.
+**Argus** is a lightweight, offline-first system monitor and developer utility for **macOS**, **Linux** (Arch & Debian/Ubuntu), and **Windows**, with **iOS** and **Android** companion apps. Named after *Argus Panoptes*, the hundred-eyed watchman of Greek mythology, it combines real-time hardware telemetry, developer port controls, and private multi-device monitoring in a single low-overhead tool.
 
 ## Features
 
@@ -13,7 +13,7 @@
 ### Developer Toolkit
 - **Port Monitor:** Inspect live and listening TCP/UDP ports with port-to-project mapping.
 - **Safe Process Control:** Stop local development servers directly from the popover, scoped to user-owned processes with safeguards against system processes.
-- **Package Updates:** Track outdated local packages (Homebrew on macOS; winget/Scoop on Windows).
+- **Package Updates:** Track outdated local packages (Homebrew on macOS; `pacman` / `apt` on Linux; `winget` / `Scoop` on Windows).
 
 ### Multi-Device Monitoring (Fleet View)
 - **Monitor All Your Machines:** View live stats from your home servers (e.g., a Mac Studio AI host or Windows gaming/media rig) on your primary laptop or phone.
@@ -21,20 +21,22 @@
 
 ### Privacy & Data
 - **Offline-First Metrics:** All hardware and system telemetry stays 100% on your device in local SQLite—never uploaded.
-- **Minimal Active-Device Count:** To understand adoption across platforms, Argus sends only a randomly generated per-install UUID and platform type (`macos`, `windows`, `ios`, `android`). No personal, hardware, or usage data is collected, and you can opt out in Settings.
+- **Minimal Active-Device Count:** To understand adoption across platforms, Argus sends only a randomly generated per-install UUID and platform type (`macos`, `linux`, `windows`, `ios`, `android`). No personal, hardware, or usage data is collected, and you can opt out in Settings.
 - **Data Export:** Export historical metrics to CSV or JSON for external analysis and benchmarking.
 
 ## Platform Support
 
 | Platform | Form Factor | Status |
 | :--- | :--- | :--- |
-| **macOS** (Apple Silicon & Intel) | Menu-bar agent + Main dashboard | In Development |
-| **Windows** (10 / 11) | System-tray agent + Main dashboard | Planned |
-| **iOS & Android** | Companion apps (Remote fleet view & alerts) | Planned (Post-MVP) |
+| **macOS** (Apple Silicon & Intel) | Menu-bar agent + Main dashboard + Host Mode | In Development (v0.1 Prototype) |
+| **iOS** | Companion app (Tier 1 LAN/Tailscale viewer) | In Development (v0.1 Prototype) |
+| **Linux** (Arch & Debian/Ubuntu) | Tray agent + Main dashboard + Host Mode | Planned (Phase 3) |
+| **Windows** (10 / 11) | System-tray agent + Main dashboard + Host Mode | Planned (Phase 4) |
+| **Android** | Companion app (Remote fleet view & alerts) | Planned (Phase 5) |
 
 ## Architecture Overview
 
-Argus uses a platform-native UI and sensor layer paired with a shared SQLite schema and local storage model. Each desktop platform separates the lightweight tray/menu-bar agent, the main dashboard app, and a minimal privileged helper/service for hardware sensor access.
+Argus uses pure-native per-platform UI, storage, and sensor implementations built against shared contracts (`shared/` SQLite schema, export formats, and sync protocol)—no shared Rust/FFI runtime. Within the Apple ecosystem, **macOS and iOS share Swift models and `sync-v1` protocol code** via `ArgusShared`. Each desktop platform separates the lightweight tray/menu-bar agent, the main dashboard app, and (where required) a minimal privileged helper/service for hardware sensor access.
 
 See [`ARCHITECTURE.md`](./ARCHITECTURE.md) for full platform breakdowns, IPC boundaries, multi-device remote connectivity, and analytics design.
 
@@ -42,9 +44,10 @@ See [`ARCHITECTURE.md`](./ARCHITECTURE.md) for full platform breakdowns, IPC bou
 
 ```text
 argus/
-├── macos/               # Swift / SwiftUI / AppKit app, menu-bar agent, and privileged helper
-├── windows/             # Native Windows desktop app, tray agent, and sensor service
-├── mobile/              # Future iOS & Android companion apps
+├── macos/               # Swift / SwiftUI / AppKit app, ArgusShared (macOS+iOS), ArgusCore, and helper
+├── linux/               # Planned: native Linux app, tray agent, and sensor collector (Arch & Deb)
+├── windows/             # Planned: native Windows desktop app, tray agent, and sensor service
+├── mobile/              # iOS (v0.1 prototype, SwiftUI) & Android (planned, Kotlin/Compose) companions
 ├── shared/              # Shared SQLite schema, export formats, and sync protocol specs
 ├── docs/                # Design specs and developer documentation
 ├── ARCHITECTURE.md      # Cross-platform system architecture
@@ -57,8 +60,9 @@ argus/
 > **Note:** Build instructions will be finalized as each platform target is scaffolded.
 
 ### Prerequisites
-- **macOS:** Xcode 16+, macOS 15+ SDK, Apple Developer ID (for notarization and privileged helper signing).
-- **Windows:** Visual Studio 2022 / Windows App SDK (or Rust/C# toolchain depending on final Windows target), Windows 10/11 SDK.
+- **macOS & iOS:** Xcode 16+, macOS 15+ / iOS 18+ SDKs, Apple Developer ID (for macOS notarization and privileged helper signing).
+- **Linux (Planned):** Native toolchain targeting Arch Linux (`.pkg.tar.zst`) and Debian/Ubuntu (`.deb`).
+- **Windows (Planned):** Visual Studio 2022 / Windows App SDK (.NET 9 + WinUI 3), Windows 10/11 SDK.
 
 ### Local Setup
 1. Clone the repository:

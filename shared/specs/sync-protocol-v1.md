@@ -1,23 +1,24 @@
 # Spec: Multi-Device Sync Protocol v1 (`sync-v1`)
 
-> **Status:** Draft — resolve TODOs before M7 (Tier 1 LAN/VPN Fleet View).
+> **Status:** Draft — Tier 1 decisions locked for **v0.1 Prototype** (macOS Host + iOS Viewer); resolve remaining security and Tier 2/3 TODOs before expanding Host Mode.
 > **Canonical references:** `ARCHITECTURE.md` §6 (Host & Viewer model, connection tiers), §7 (Security & Safety), and `shared/schema/v1.sql` (history queries).
 
 ## 1. Roles & Connection Tiers
 
 | Tier | Transport | When | Milestone |
 | --- | --- | --- | --- |
-| 1 | Host TLS WebSocket; mDNS discovery or manual mesh-VPN IP | Same LAN, or Tailscale/WireGuard/ZeroTier | M7 ($0 infra) |
-| 2 | WebRTC DataChannel; Cloudflare Worker signaling only | Away-from-home direct P2P | M8 |
-| 3 | Ephemeral stateless relay (Cloudflare Durable Objects, Pro) | Symmetric-NAT fallback; active only while a viewer is open | M8 |
+| 1 | Host TLS WebSocket; mDNS discovery or transparent mesh-VPN IP | Same LAN, or Tailscale/WireGuard/ZeroTier (no SDK required) | v0.1 Prototype ($0 infra) |
+| 2 | WebRTC DataChannel; Cloudflare Worker signaling only | Away-from-home direct P2P | Phase 5 |
+| 3 | Ephemeral stateless relay (Cloudflare Durable Objects, Pro) | Symmetric-NAT fallback; active only while a viewer is open | Phase 5 |
 
 Frames (§6) are identical across all tiers — only the transport differs.
 
 ## 2. Transport (Tier 1 baseline)
 
-- Host embeds a TLS WebSocket server: `wss://<host>:<PORT>/argus/v1`.
-- [ ] TODO: pick the default port + documented override range.
-- [ ] TODO: certificate strategy — self-signed cert generated per host, fingerprint pinned at pairing (§4); confirm no CA path is needed.
+- Host embeds a TLS WebSocket server: `wss://<host>:<port>/argus/v1`.
+- Default port: **`48291`** (configurable override range `1024–65535`).
+- Certificate strategy: per-host self-signed **RSA 2048** certificate (v0.1; ECDSA P-256 deferred due to a macOS 27.3 `SecPKCS12Import` crash on LibreSSL EC PKCS#12 bags), with its SHA-256 fingerprint pinned at pairing (§4). No CA path is required.
+- Mesh VPNs (Tailscale, WireGuard, ZeroTier) work transparently at the network layer over the exact same `wss://` endpoint — **no Tailscale/VPN SDK integration** is bundled.
 - [ ] TODO: verify the ~1–2 KB/s host budget with a measured `snapshot` frame.
 
 ## 3. Discovery — mDNS / Bonjour (Tier 1)
@@ -29,7 +30,7 @@ TXT record draft:
 | Key | Meaning | Draft value |
 | --- | --- | --- |
 | `v` | protocol version | `1` |
-| `plat` | host platform | `macos` / `windows` |
+| `plat` | host platform | `macos` / `linux` / `windows` |
 | `nm` | user-visible host name | TODO sanitization rules |
 | `fp` | short TLS cert fingerprint (pairing preview) | TODO format |
 
@@ -38,15 +39,15 @@ TXT record draft:
 
 ## 4. Pairing (QR code / pairing code)
 
-One-time pairing exchanges a pinned TLS certificate fingerprint plus a scoped bearer token. QR payload draft (JSON):
+One-time pairing exchanges a pinned TLS certificate fingerprint plus a scoped bearer token. Compact JSON is encoded directly in the QR payload (fits easily in a small QR without extra base64url wrapping):
 
 ```json
-{ "v": 1, "host": "<TODO ip-or-hostname>", "port": 0, "fp": "<TODO sha256 of host cert>", "tok": "<TODO opaque token>", "perm": "ro" }
+{ "v": 1, "hosts": ["192.168.1.42", "100.88.12.5"], "port": 48291, "fp": "<sha256-hex>", "tok": "<base64url-256bit>", "perm": "ro" }
 ```
 
-- [ ] TODO: compact JSON vs base64url encoding — decide the QR size budget.
+- `hosts` is an ordered list of candidate addresses (e.g., LAN IP and an optional auto-detected Tailscale `100.64.0.0/10` IP from local interfaces — no Tailscale SDK required). The viewer tries them in order.
 - [ ] TODO: token rules — length, entropy, rotation, revocation (host UI).
-- [ ] TODO: token storage — macOS Keychain / Windows credential store; never in `app_config` (see `v1.sql` note).
+- [ ] TODO: token storage — macOS/iOS Keychain, Linux Secret Service, Windows Credential Manager; never in `app_config` (see `v1.sql` note).
 - [ ] TODO: re-pairing flow when the host certificate rotates.
 
 ## 5. Authentication

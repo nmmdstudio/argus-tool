@@ -1,11 +1,6 @@
 import Foundation
 
 /// One point-in-time reading of every metric Argus tracks on a host.
-///
-/// TODO(M1): Build snapshots by aggregating the `[CollectorSample]`s produced each
-/// collection cycle (CollectorBus) so the UI and exporters consume a single value type.
-/// TODO(M0): Keep field names in lockstep with `shared/schema/v1.sql` and
-/// `shared/specs/export-v1.md` once those specs land.
 public struct SystemSnapshot: Sendable, Equatable, Codable {
     public var timestamp: Date
     public var cpu: CpuMetrics
@@ -38,7 +33,6 @@ public struct SystemSnapshot: Sendable, Equatable, Codable {
 }
 
 /// Total system-wide CPU utilization.
-/// TODO(M1): add per-core / load-average detail if the dashboard needs it.
 public struct CpuMetrics: Sendable, Equatable, Codable {
     /// 0...100
     public var usagePercent: Double
@@ -65,7 +59,7 @@ public struct MemoryMetrics: Sendable, Equatable, Codable {
     }
 }
 
-/// GPU utilization. TODO(M1): IOReport on Apple Silicon (ADR-002).
+/// GPU utilization.
 public struct GpuMetrics: Sendable, Equatable, Codable {
     /// 0...100
     public var usagePercent: Double
@@ -75,7 +69,7 @@ public struct GpuMetrics: Sendable, Equatable, Codable {
     }
 }
 
-/// NPU (Apple Neural Engine) utilization. TODO(M1): IOReport ANE channels (ADR-002).
+/// NPU (Apple Neural Engine) utilization.
 public struct NpuMetrics: Sendable, Equatable, Codable {
     /// 0...100
     public var usagePercent: Double
@@ -86,8 +80,6 @@ public struct NpuMetrics: Sendable, Equatable, Codable {
 }
 
 /// One temperature sensor reading.
-/// TODO(M1): IOHIDEventSystem / SMC on Apple Silicon; decide privileged vs
-/// user-space per the ADR-002 sensor spike.
 public struct ThermalReading: Sendable, Equatable, Codable {
     public var sensor: String
     public var celsius: Double
@@ -99,7 +91,6 @@ public struct ThermalReading: Sendable, Equatable, Codable {
 }
 
 /// Interface throughput computed from per-interface byte counters between polls.
-/// TODO(M1): getifaddrs deltas → bytes/sec, skip loopback.
 public struct NetworkThroughput: Sendable, Equatable, Codable {
     public var bytesPerSecondIn: Int
     public var bytesPerSecondOut: Int
@@ -111,12 +102,44 @@ public struct NetworkThroughput: Sendable, Equatable, Codable {
 }
 
 /// Screen brightness of the primary display.
-/// TODO(M1): CoreDisplay with an IOKit fallback for external displays.
 public struct DisplayBrightness: Sendable, Equatable, Codable {
     /// 0...1
     public var level: Double
 
     public init(level: Double) {
         self.level = level
+    }
+}
+
+/// One listening TCP/UDP socket mapped to its owning process and project.
+public struct PortEntry: Identifiable, Sendable, Equatable, Codable {
+    public enum Transport: String, Sendable, Codable {
+        case tcp, udp
+    }
+
+    public var port: UInt16
+    public var transport: Transport
+    public var pid: Int32
+    public var processName: String
+    /// Project label resolved from the process working directory (ADR-004),
+    /// e.g. "argus-tool" from the nearest `.git`.
+    public var project: String?
+
+    public var id: String {
+        "\(transport.rawValue):\(port):\(pid)"
+    }
+
+    public init(
+        port: UInt16,
+        transport: Transport,
+        pid: Int32,
+        processName: String,
+        project: String? = nil
+    ) {
+        self.port = port
+        self.transport = transport
+        self.pid = pid
+        self.processName = processName
+        self.project = project
     }
 }

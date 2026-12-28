@@ -21,7 +21,7 @@ The privileged helper (`SMAppService` daemon) is the most expensive part of the 
 | --- | --- | --- | --- |
 | GPU utilization | `IOReport` | TODO | |
 | ANE / NPU utilization | `IOReport` | TODO | |
-| CPU / GPU temperature | `IOHIDEventSystem` | TODO | |
+| CPU / GPU temperature | `IOHIDEventSystem` | Yes (v0.1 spike) | Verified unprivileged via `argus-probe` on Apple Silicon (`34.3 °C` SoC Average). |
 | SMC temperature keys | SMC | TODO | |
 | Power draw | `IOReport` | TODO | |
 

@@ -1,6 +1,7 @@
 // swift-tools-version: 6.0
-// ArgusCore — shared engine for the Argus macOS app: metric models, telemetry
-// collectors, SQLite persistence, exporters, and the active-device heartbeat.
+// ArgusCore — Apple-platform package split into:
+//   - ArgusShared (macOS + iOS): Codable models, sync-v1 frames, TLS pinning, SyncClient, Bonjour
+//   - ArgusCore   (macOS only):  collectors, PortMonitor, SQLite store, exporters, HostSyncServer
 //
 // Verify: `swift test` from this directory (Swift Testing; no app boot needed).
 
@@ -9,22 +10,25 @@ import PackageDescription
 let package = Package(
     name: "ArgusCore",
     platforms: [
-        // TODO(M0): confirm minimum deployment (SMAppService needs 13+, Swift Charts 13+).
-        .macOS(.v14)
+        .macOS(.v14),
+        .iOS(.v17),
     ],
     products: [
+        .library(name: "ArgusShared", targets: ["ArgusShared"]),
         .library(name: "ArgusCore", targets: ["ArgusCore"]),
         .executable(name: "argus-probe", targets: ["argus-probe"]),
     ],
     dependencies: [
-        // TODO(M1): Add GRDB.swift once shared/schema/v1.sql lands (ROADMAP M0):
-        //   .package(url: "https://github.com/groue/GRDB.swift", from: "7.0.0")
-        // then add the product to the ArgusCore target below and implement
-        // MetricsStore on top of it (WAL mode, migrations from shared/schema/v1.sql).
+        // TODO(Phase 2): Add GRDB.swift once persistent SQLite rollups land (ROADMAP Phase 2).
     ],
     targets: [
         .target(
+            name: "ArgusShared",
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        .target(
             name: "ArgusCore",
+            dependencies: ["ArgusShared"],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .executableTarget(
@@ -34,7 +38,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ArgusCoreTests",
-            dependencies: ["ArgusCore"],
+            dependencies: ["ArgusCore", "ArgusShared"],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
     ]

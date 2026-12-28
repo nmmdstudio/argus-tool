@@ -26,13 +26,14 @@ argus-tool/
 ├── macos/
 │   ├── project.yml                  # XcodeGen project spec (reproducible .xcodeproj, no pbxproj conflicts)
 │   ├── Packages/
-│   │   └── ArgusCore/               # Swift Package: models, Collector protocol, GRDB/SQLite, exporters
-│   ├── ArgusApp/                    # SwiftUI dashboard + AppKit NSStatusItem menu-bar UI
-│   ├── ArgusHelper/                 # Minimal SMAppService privileged XPC daemon (sensors only)
+│   │   └── ArgusCore/               # Swift Package with ArgusShared (macOS+iOS) and ArgusCore (macOS) targets
+│   ├── ArgusApp/                    # SwiftUI dashboard + AppKit NSStatusItem menu-bar UI + Host Mode
+│   ├── ArgusHelper/                 # Minimal SMAppService privileged XPC daemon (sensors only, Phase 2)
 │   └── Scripts/                     # Signing, notarization, DMG/Sparkle appcast scripts
-├── windows/                         # Phase 2: .NET + WinUI 3 app, tray agent, Windows Sensor Service
-├── mobile/                          # Phase 4: iOS (SwiftUI) & Android (Kotlin/Compose) companions
-├── infra/                           # Phase 3–4: minimal ping worker, WebRTC signaling, Pro relay (Cloudflare)
+├── linux/                           # Phase 3: native Linux app, tray agent, sensor collector (Arch & Deb)
+├── windows/                         # Phase 4: .NET 9 + WinUI 3 app, tray agent, Windows Sensor Service
+├── mobile/                          # iOS (v0.1 prototype, SwiftUI) & Android (Phase 5, Kotlin/Compose) companions
+├── infra/                           # Phase 2 (ping worker) & Phase 5 (WebRTC signaling, Pro relay)
 ├── docs/
 │   └── adr/                         # Architecture Decision Records
 ├── .github/workflows/               # CI: Swift build/test/lint, later Windows & release pipelines
@@ -48,11 +49,13 @@ Verified against this workstation (Apple Silicon `arm64`, Xcode + Swift 6, Homeb
 1. **Project generation:** Use **XcodeGen** (`macos/project.yml`) so multi-target Xcode configuration (App, Helper, Tests, entitlements, signing) stays declarative and merge-safe.
 2. **Core Swift Package (`ArgusCore`):**
    - Swift 6 language mode with strict concurrency checking enabled from day 1.
-   - **SQLite:** [`GRDB.swift`](https://github.com/groue/GRDB.swift) (mature WAL mode, typed migrations, `ValueObservation`, Swift 6 support).
+   - Split into **`ArgusShared`** (`.macOS` + `.iOS`: snapshot models, `sync-v1` frames, QR payload, TLS pinning/WebSocket helpers) and **`ArgusCore`** (`.macOS` only: collectors, `PortMonitor`, SQLite store, exporters, Host Mode server).
+   - **SQLite (Phase 2):** [`GRDB.swift`](https://github.com/groue/GRDB.swift) (mature WAL mode, typed migrations, `ValueObservation`, Swift 6 support).
    - **Testing:** Swift Testing (`import Testing`) for fast `swift test` runs without booting the full app.
    - **Linting/Formatting:** `swiftlint` (already installed) + optional `swift-format` (bundled with Swift 6 toolchain).
-3. **Auto-updates (M4):** [`Sparkle 2`](https://sparkle-project.org/) with EdDSA-signed appcasts hosted on GitHub Releases or Cloudflare R2.
-4. **Windows Toolchain (Phase 2):** Recommend **C# / .NET 9 + WinUI 3 (Windows App SDK)** + `Microsoft.Data.Sqlite` + MSIX/Inno Setup + Velopack. Because macOS is committed to Swift, native C#/WinUI 3 gives first-class Win32/PDH/DXGI/Named Pipes interop without introducing a Rust FFI boundary.
+3. **Auto-updates (Phase 2):** [`Sparkle 2`](https://sparkle-project.org/) with EdDSA-signed appcasts hosted on GitHub Releases or Cloudflare R2.
+4. **Linux Toolchain (Phase 3):** Pure-native implementation targeting Arch Linux (`.pkg.tar.zst`) and Debian/Ubuntu (`.deb`), using `/proc`, `/sys`, `pacman`, and `apt`. Stack ADR to be written before Phase 3 kickoff.
+5. **Windows Toolchain (Phase 4):** Recommend **C# / .NET 9 + WinUI 3 (Windows App SDK)** + `Microsoft.Data.Sqlite` + MSIX/Inno Setup + Velopack. Pure-native per-platform stacks avoid introducing a Rust/FFI boundary across desktop platforms.
 
 ---
 
@@ -88,101 +91,94 @@ Each milestone ends in a **runnable, verifiable artifact** rather than unintegra
 
 ---
 
-### Phase 1 — macOS MVP (Primary Launch Target)
+### Phase 1 — v0.1 Prototype (macOS + iOS Companion, Tier 1 LAN/Tailscale)
 
-#### Milestone 1: `ArgusCore` Engine & Telemetry Spike
+Goal: ship a working solo prototype quickly with **pure-native Swift**, sharing `ArgusShared` between macOS and iOS and using transparent network-layer Tailscale (no SDK).
+
+#### Milestone 1: `ArgusShared`, User-Space Collectors & Dev Toolkit
 - **Scope:**
-  - Scaffold `macos/Packages/ArgusCore` (Swift 6, GRDB.swift, Swift Testing).
-  - Define canonical metric types (`SystemSnapshot`, `CpuMetrics`, `MemoryMetrics`, `GpuMetrics`, `NpuMetrics`, `ThermalReading`, `NetworkThroughput`, `DisplayBrightness`) and the `Collector` protocol + `CollectorBus` scheduler.
-  - Implement user-space collectors:
+  - Split `macos/Packages/ArgusCore/Package.swift` into **`ArgusShared`** (`.macOS` + `.iOS`: `SystemSnapshot` models, `sync-v1` frames, QR pairing payload, TLS pinning helpers) and **`ArgusCore`** (`.macOS` only).
+  - Implement user-space macOS collectors (no privileged helper in v0.1):
     - CPU & RAM (`host_statistics64`, `sysctl`)
     - Network throughput (`getifaddrs` delta bytes/sec)
     - Screen brightness (`CoreDisplay` / `IOKit` fallback)
-  - Run Apple Silicon GPU/NPU/thermal spike (`IOReport` / `IOHIDEventSystem` / SMC) and document exact privilege requirements in ADR-002.
-  - Implement SQLite WAL store from `shared/schema/v1.sql`, buffered batch writer, 24h raw retention, 1m/15m rollup aggregator, and CSV/JSON exporters.
-- **Exit Criteria:** A small CLI test harness (`argus-probe`) prints live 1s metrics, persists to SQLite, runs rollups, exports valid CSV/JSON, and all `ArgusCore` unit tests pass.
+    - Best-effort Apple Silicon GPU/NPU/thermal spike (`IOReport` / `IOHIDEventSystem`), documenting privilege findings in ADR-002.
+  - Implement native `libproc` TCP/UDP listening socket scanner + port-to-project resolver (PID → executable path + CWD → git root / manifest name) + UID-scoped safe `SIGTERM` termination.
+- **Exit Criteria:** `argus-probe` prints live 1s user-space metrics and listening dev-server ports; `ArgusCore` & `ArgusShared` unit tests pass.
 
-#### Milestone 2: macOS Menu-Bar App & Quick-Glance Popover
+#### Milestone 2: macOS Menu-Bar UI, Host Mode & iOS Viewer Prototype
 - **Scope:**
-  - Create `macos/project.yml` (XcodeGen) and generate the macOS app target (`Argus.app`).
-  - Implement AppKit `NSStatusItem` manager with live-rendered compact icons (CPU, RAM, Net, Temp) and notch/menu-bar hiding resilience.
-  - Build the `360×560` SwiftUI popover showing real-time sparklines, top telemetry cards, and Settings shortcut.
-  - Implement `Launch at Login` via `SMAppService.mainApp`.
-- **Exit Criteria:** `Argus.app` runs in the menu bar with smooth 1–2s updates, < 1.5% idle CPU and < 50 MB RAM measured in Instruments.
-
-#### Milestone 3: Developer Toolkit (Ports, Safe Process Control & Homebrew)
-- **Scope:**
-  - Build native `libproc` TCP/UDP listening socket scanner (no polling `lsof` subprocess).
-  - Implement port-to-project resolver (PID → executable path + CWD → git root / manifest name).
-  - Implement safe process termination:
-    - Hard-block non-current-UID processes (never escalate to kill).
-    - Detect system/critical/unfamiliar processes and require explicit confirmation dialog.
-    - Graceful `SIGTERM` with optional `SIGKILL` fallback after timeout.
-  - Add background Homebrew outdated checker (`brew outdated --json=v2`, cached & user-triggered refresh).
-  - Wire port list + stop controls into the `360×560` popover.
-- **Exit Criteria:** Local dev servers (Node, Python, Docker, Swift, etc.) appear within 2s with project names and stop cleanly from the popover; unit tests verify UID/system-process safety guards.
-
-#### Milestone 4: Main Dashboard, Privileged Helper & macOS Release Pipeline
-- **Scope:**
-  - Build the `1200×800` SwiftUI Dashboard window (Swift Charts historical views: 1h / 24h / 7d / 30d, hardware breakdown, searchable port-to-project table, Homebrew updates tab, CSV/JSON export UI, Settings).
-  - Implement `ArgusHelper` (`SMAppService.daemon` + XPC with read-only allowlist & code-signing requirement check) for any sensors confirmed to need elevation in M1; ensure graceful fallback when helper is not installed.
-  - Integrate minimal active-device heartbeat (`{ install_id, platform }`, 24h throttle, Settings opt-out) + deploy lightweight Cloudflare Worker + D1/KV counter.
-  - Configure Developer ID signing, Hardened Runtime, Apple Notarization (`notarytool`), DMG packaging, and Sparkle 2 auto-updates.
-- **Exit Criteria:** Signed, notarized macOS build installs cleanly on a fresh Mac, passes Gatekeeper, auto-updates via Sparkle test feed, and meets idle resource budgets.
+  - Build `Argus.app` (`NSStatusItem` live compact icons, `360×560` SwiftUI popover with sparklines & port stop controls, basic dashboard window).
+  - Add macOS **Host Mode** (`NWListener` TLS WebSocket on `wss://<host>:48291/argus/v1` with self-signed ECDSA P-256 cert, Bonjour `_argus._tcp.local.` advertisement, and QR code with ordered `hosts` list containing LAN IP + optional auto-detected Tailscale `100.64.0.0/10` IP).
+  - Build iOS SwiftUI companion viewer depending on **`ArgusShared`**: QR scan / Bonjour discovery / manual Tailscale IP entry, pinned TLS fingerprint, live telemetry & listening ports view.
+- **Exit Criteria:** iPhone pairs with Mac over QR/Bonjour and streams live metrics & ports over both LAN and Tailscale (no Tailscale SDK).
 
 ---
 
-### Phase 2 — Windows MVP (Feature Parity)
+### Phase 2 — macOS Full MVP & Release
+
+#### Milestone 3: Persistence, Rollups, Historical Dashboard & Privileged Helper
+- **Scope:**
+  - Add GRDB.swift SQLite WAL store from `shared/schema/v1.sql` (buffered batch writer, 24h raw retention, 1m/15m rollups, CSV/JSON exporters passing `export-v1` fixtures).
+  - Upgrade the `1200×800` SwiftUI Dashboard window with Swift Charts historical views (1h / 24h / 7d / 30d), hardware breakdown, searchable port-to-project table, Homebrew outdated checker (`brew outdated --json=v2`), CSV/JSON export UI, and Settings.
+  - Implement `ArgusHelper` (`SMAppService.daemon` + XPC with read-only allowlist & code-signing requirement check) for any sensors confirmed to need elevation in ADR-002; graceful fallback when helper is not installed.
+  - Add `Launch at Login` via `SMAppService.mainApp`.
+  - Integrate minimal active-device heartbeat (`{ install_id, platform: "macos" }`, 24h throttle, Settings opt-out) + lightweight Cloudflare Worker + D1/KV counter.
+  - Configure Developer ID signing, Hardened Runtime, Apple Notarization (`notarytool`), DMG packaging, and Sparkle 2 auto-updates.
+- **Exit Criteria:** Signed, notarized macOS build installs cleanly on a fresh Mac, passes Gatekeeper, exports valid CSV/JSON, auto-updates via Sparkle test feed, and meets idle resource budgets (< 1.5% CPU, < 50 MB RAM).
+
+---
+
+### Phase 3 — Linux Desktop (Arch & Debian/Ubuntu)
+
+#### Milestone 4: Native Linux App, Tray Agent & Packaging
+- **Scope:**
+  - Add Linux stack ADR in `docs/adr/` and scaffold `linux/` implementing `shared/` contracts (`v1.sql`, `export-v1`, `sync-protocol-v1`, `analytics-ping-v1` with `platform: "linux"`).
+  - Implement native collectors via `/proc` and `/sys` (CPU, RAM, network, `hwmon` thermals, backlight brightness, GPU where exposed).
+  - Implement port monitor & port-to-project mapping (`/proc/net/tcp*`, `/proc/net/udp*`, `/proc/<pid>/cwd`) + UID-scoped safe kill.
+  - Add outdated package checker (`pacman`/`checkupdates` on Arch; `apt` on Debian/Ubuntu).
+  - Build system-tray agent, dashboard window, Host Mode (`wss://<host>:48291/argus/v1`), and native packaging (`.pkg.tar.zst` / PKGBUILD and `.deb`).
+- **Exit Criteria:** Linux builds read/export the exact same SQLite/CSV/JSON schemas and stream Tier 1 telemetry to the macOS/iOS/Linux viewers.
+
+---
+
+### Phase 4 — Windows Desktop (C# / .NET 9 + WinUI 3)
 
 #### Milestone 5: Windows Desktop App, Tray Agent & Sensor Service
 - **Scope:**
-  - Scaffold `windows/` solution (.NET + WinUI 3):
+  - Accept ADR-0005 and scaffold `windows/` solution (.NET 9 + WinUI 3):
     - `Argus.Core` (shared SQLite WAL schema, rollups, CSV/JSON export, collectors interface)
     - `Argus.App` (1200×800 WinUI 3 Dashboard + System Tray icon & flyout)
     - `Argus.SensorService` (Windows Service communicating over ACL-restricted Named Pipes)
   - Implement telemetry collectors: PDH + `GlobalMemoryStatusEx` (CPU/RAM), DXGI/PDH GPU & NPU counters, IP Helper `GetIfTable2` (Network), WMI + DDC/CI `GetMonitorBrightness` (Brightness), privileged service thermals.
   - Implement developer toolkit: `GetExtendedTcpTable` / `GetExtendedUdpTable`, process path/CWD project mapping, UID/session-scoped safe kill, `winget upgrade` / `scoop status` checker.
-  - Integrate active-device heartbeat (with opt-out), code signing, MSIX/Inno Setup installer, and auto-updater.
-- **Exit Criteria:** Windows build reads/exports the exact same SQLite/CSV/JSON schemas as macOS, achieves feature parity, and passes signing + install verification on Windows 10/11.
+  - Integrate Host Mode (`wss://<host>:48291/argus/v1`), active-device heartbeat (with opt-out), code signing, MSIX/Inno Setup installer, and auto-updater.
+- **Exit Criteria:** Windows build reads/exports the exact same SQLite/CSV/JSON schemas as macOS/Linux, achieves feature parity, and passes signing + install verification on Windows 10/11.
 
 ---
 
-### Phase 3 — Polish, Alerts & Monetization
+### Phase 5 — Android Companion, Away-From-Home P2P/Relay & Pro Features
 
-#### Milestone 6: Pro Tier, Alerts & Performance Hardening
+#### Milestone 6: Android Companion (Kotlin / Jetpack Compose)
 - **Scope:**
-  - Finalize Free vs. Pro boundaries (e.g., Free = local monitoring, dev toolkit, CSV/JSON export, LAN/VPN Fleet View; Pro = extended analytics/benchmarks, custom alert rules, stateless relay fallback).
-  - Integrate Lemon Squeezy or Paddle license key validation with offline grace period.
-  - Implement customizable alert thresholds (sustained high temp, RAM/CPU pressure, port conflicts) with native notifications.
-  - Add benchmark comparison & long-term trend views.
-  - Profile and optimize idle CPU/RAM and battery impact on both macOS and Windows.
-- **Exit Criteria:** Verified end-to-end license activation/offline caching, low-overhead alert engine, and documented idle performance benchmarks.
+  - Scaffold Android viewer app in `mobile/` implementing `sync-protocol-v1` and `analytics-ping-v1` (`platform: "android"`).
+  - QR pairing (`hosts` array with LAN + optional Tailscale IP, pinned TLS fingerprint), Bonjour/mDNS discovery, live multi-host Fleet Overview, and opt-in safe remote port stop.
+- **Exit Criteria:** Android companion pairs via QR and streams live telemetry from macOS, Linux, and Windows hosts over Tier 1 connections.
 
----
-
-### Phase 4 — Multi-Device Fleet View & Mobile Companions
-
-#### Milestone 7: Tier 1 Multi-Device Monitoring (LAN & Mesh VPN)
-- **Scope:**
-  - Implement **Host Mode** on macOS and Windows: embedded TLS HTTPS/WebSocket server streaming ~1–2 KB/s JSON snapshots + recent SQLite history queries.
-  - Implement mDNS/Bonjour discovery (`_argus._tcp.local`) and manual Tailscale/WireGuard IP entry.
-  - Build QR-code / pairing-code flow exchanging a pinned TLS certificate fingerprint and scoped bearer token (read-only by default; explicit per-host opt-in for remote dev-server stop).
-  - Build **Fleet Overview** and machine switcher in macOS & Windows dashboards.
-- **Exit Criteria:** A laptop monitors a remote macOS/Windows host live over both local Wi-Fi (mDNS) and Tailscale with pinned TLS and read-only enforcement.
-
-#### Milestone 8: Away-From-Home P2P/Relay & Mobile Companion Apps
+#### Milestone 7: Tier 2/3 Connectivity, Alerts & Monetization
 - **Scope:**
   - **Tier 2 (P2P):** Deploy Cloudflare Worker WebRTC signaling service for STUN/ICE DataChannel hole-punching (E2E encrypted device-to-device).
   - **Tier 3 (Pro Relay):** Deploy Cloudflare Durable Objects ephemeral stateless relay for strict symmetric NATs (active only while viewer is open; zero stored telemetry).
-  - **Mobile Apps (`mobile/`):**
-    - Scaffold iOS (SwiftUI — can share models/protocol code with `ArgusCore`) and Android (Kotlin / Jetpack Compose).
-    - Implement QR pairing, live multi-machine Fleet Overview, thermal/resource alerts, and opt-in remote port inspection/stop.
-- **Exit Criteria:** Direct P2P and Pro relay failover work across cellular/restricted Wi-Fi, and both iOS and Android companions pair via QR and stream live host telemetry.
+  - Finalize Free vs. Pro boundaries (e.g., Free = local monitoring, dev toolkit, CSV/JSON export, LAN/VPN Fleet View; Pro = extended analytics/benchmarks, custom alert rules, stateless relay fallback).
+  - Integrate Lemon Squeezy or Paddle license key validation with offline grace period.
+  - Implement customizable alert thresholds (sustained high temp, RAM/CPU pressure, port conflicts) with native notifications across desktop & mobile, benchmark comparison views, and idle footprint profiling.
+- **Exit Criteria:** Direct P2P and Pro relay failover work across cellular/restricted Wi-Fi, licensing/offline caching is verified, and alert overhead meets budgets.
 
 ---
 
 ## 4. Suggested Immediate Next Actions
 
-1. **Bootstrap M0 now:** Create `.gitignore`, untrack `.DS_Store`, scaffold `shared/` + `macos/Packages/ArgusCore` + `docs/adr/`, and write `shared/schema/v1.sql`.
-2. **Run the M1 Apple Silicon telemetry spike** before writing any `SMAppService` helper code so you know empirically which sensors work unprivileged on your target Macs.
-3. **Keep `TODO.md` synced** as a quick checkbox tracker while using this `ROADMAP.md` for milestone order, setup conventions, and exit criteria.
+1. **Kick off Phase 1 (v0.1 Prototype):** Split `ArgusShared` out of `macos/Packages/ArgusCore/Package.swift` so macOS and iOS share models and `sync-v1` frames immediately.
+2. **Implement user-space macOS collectors + `libproc` port monitor** (and run the quick Apple Silicon `IOReport`/`IOHIDEventSystem` spike to record privilege findings in ADR-002).
+3. **Stand up macOS Host Mode + iOS SwiftUI viewer** over `wss://<host>:48291/argus/v1` with Bonjour + QR `hosts` array (LAN + optional Tailscale IP).
+4. **Keep `TODO.md` synced** as the quick checkbox tracker while using this `ROADMAP.md` for milestone order and exit criteria.

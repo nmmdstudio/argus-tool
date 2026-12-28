@@ -43,9 +43,8 @@ targets:
       - ArgusApp
     dependencies:
       - package: ArgusCore
-      # TODO(M4): Sparkle 2 auto-updates — add the package dependency and link it:
-      #   (Sparkle repo: https://github.com/sparkle-project/Sparkle, from: "2.7.0")
-      # then set SUFeedURL + SUPublicEDKey in Info.plist (see Scripts/README.md).
+        product: ArgusCore
+      # TODO(Phase 2): Sparkle 2 auto-updates
     info:
       path: ArgusApp/Info.plist
       properties:
@@ -53,6 +52,9 @@ targets:
         # Menu-bar app: no Dock icon. ArgusApp toggles NSApp.activationPolicy to
         # .regular when the dashboard opens (ADR-001: single binary, one IPC hop).
         LSUIElement: true
+        NSLocalNetworkUsageDescription: Advertise Argus Host Mode and discover nearby hosts on your local network.
+        NSBonjourServices:
+          - _argus._tcp
     settings:
       base:
         # TODO(M0): real bundle id, e.g. com.<domain>.argus

@@ -1,55 +1,75 @@
 # Argus — Project TODO & Roadmap
 
+> Build order: **macOS + iOS v0.1 Prototype** → **macOS Full MVP** → **Linux (Arch/Deb)** → **Windows** → **Android + Tier 2/3 & Pro Features**. Pure-native per-platform stacks (no Rust/FFI core); `ArgusShared` shares Swift models and `sync-v1` protocol code between macOS and iOS.
+
 ## Phase 0: Project Setup & Shared Foundations
 
 - [ ] Finalize brand name, domain, and bundle/package identifiers
-- [ ] Initialize monorepo structure (`macos/`, `windows/`, `mobile/`, `shared/`, `docs/`)
-- [ ] Define shared SQLite schema for historical metrics (CPU, GPU, NPU, RAM, thermals, brightness, network)
-- [ ] Define standard CSV and JSON export schemas
-- [ ] Design minimal active-device ping endpoint (`install_id` UUIDv4 + `platform` only, no IP logging, with Settings opt-out)
-- [ ] Draft multi-device sync protocol specification (LAN, VPN, P2P WebRTC, and stateless relay fallback)
+- [x] Initialize monorepo structure (`macos/`, `windows/`, `mobile/`, `shared/`, `docs/`; add `linux/` in Phase 3)
+- [x] Define shared SQLite schema for historical metrics (`shared/schema/v1.sql`)
+- [x] Define standard CSV and JSON export schemas (`shared/specs/export-v1.md`)
+- [x] Design minimal active-device ping spec (`shared/specs/analytics-ping-v1.md` — `install_id` UUIDv4 + `platform` incl. `linux`)
+- [x] Draft Tier 1 multi-device sync protocol spec (`shared/specs/sync-protocol-v1.md` — port `48291`, ECDSA P-256 pinning, QR `hosts` array, SDK-free Tailscale)
 - [ ] Finalize Figma designs (menu-bar/tray icons, 360×560 popover, 1200×800 main dashboard, Fleet Overview)
 
-## Phase 1: macOS MVP (Swift / SwiftUI / AppKit)
+## Phase 1: v0.1 Prototype — macOS + iOS Companion (Tier 1 LAN & Tailscale)
+
+### Shared Swift Layer (`ArgusShared` — macOS + iOS)
+
+- [x] Split `ArgusShared` target out of `macos/Packages/ArgusCore/Package.swift` (`.macOS` + `.iOS`)
+- [x] Share `Codable` `SystemSnapshot` models, `sync-v1` frames, QR `hosts` payload, and WebSocket/TLS pinning helpers
+
+### macOS User-Space Telemetry & Dev Toolkit
+
+- [x] Implement CPU and RAM utilization collectors (`host_statistics64`, `sysctl`)
+- [x] Implement live network upload/download speed collector (`getifaddrs`)
+- [x] Implement screen brightness tracking (`CoreDisplay` / `IOKit`)
+- [x] Implement best-effort user-space Apple Silicon GPU/NPU/thermal readings (`IOReport` / `IOHIDEventSystem`; thermal verified unprivileged in ADR-002)
+- [x] Build live and listening TCP/UDP port scanner (`libproc`) + port-to-project mapping (CWD → git root / manifest)
+- [x] Implement safe process termination (user-owned `SIGTERM` only; confirmation prompt for system processes)
+
+### macOS UI & Tier 1 Host Mode
+
+- [x] Build AppKit menu-bar status items (`NSStatusItem`) with live stat icons
+- [x] Build 360×560 SwiftUI popover for quick metrics and port stop controls
+- [x] Build basic dashboard window with live telemetry and pairing QR code
+- [x] Embed TLS WebSocket Host Mode server (`NWListener`, `wss://<host>:48291/argus/v1`, self-signed RSA 2048 cert; ECDSA P-256 deferred due to macOS 27.3 `SecPKCS12Import` bug)
+- [x] Advertise via Bonjour (`_argus._tcp.local.`) and generate QR with ordered `hosts` list (LAN IP + optional auto-detected Tailscale `100.64.0.0/10` IP — no Tailscale SDK)
+
+### iOS Companion Viewer (SwiftUI)
+
+- [x] Scaffold iOS SwiftUI viewer app depending on `ArgusShared`
+- [x] Implement QR pairing scan flow (`hosts` tried in order, pinned TLS SHA-256 fingerprint, Keychain token)
+- [x] Add Bonjour discovery + manual `<ip-or-magicdns>[:port]` entry for Tailscale/WireGuard
+- [x] Build live remote telemetry dashboard and listening port list per paired host
+
+## Phase 2: macOS Full MVP & Release
+
+- [ ] Add GRDB.swift SQLite WAL store, 24h raw retention, 1m/15m rollups, and CSV/JSON export (`export-v1`)
+- [ ] Build full 1200×800 SwiftUI dashboard with Swift Charts historical views (1h / 24h / 7d / 30d)
+- [ ] Add Homebrew outdated packages checker (`brew outdated --json=v2`)
+- [ ] Scaffold `ArgusHelper` (`SMAppService.daemon` + XPC) only for sensors confirmed to require elevation in ADR-002
+- [ ] Add `Launch at Login` via `SMAppService.mainApp`
+- [ ] Integrate minimal active-device heartbeat (`install_id` + `platform: "macos"`) with Settings opt-out
+- [ ] Configure Developer ID signing, hardened runtime, Apple notarization, DMG packaging, and Sparkle 2 auto-updater
+
+## Phase 3: Linux Desktop (Arch & Debian/Ubuntu)
+
+- [ ] Write Linux stack ADR and scaffold `linux/` implementing `shared/` contracts
+- [ ] Implement CPU, RAM, network, thermal (`hwmon`), backlight, and GPU collectors via `/proc` and `/sys`
+- [ ] Build port monitor + port-to-project mapping (`/proc/net/*`, `/proc/<pid>/cwd`) and UID-scoped safe kill
+- [ ] Add outdated package checker (`pacman` / `checkupdates` on Arch; `apt` on Debian/Ubuntu)
+- [ ] Build system-tray agent, dashboard window, and Tier 1 Host Mode (`wss://<host>:48291/argus/v1`)
+- [ ] Package for Arch Linux (`.pkg.tar.zst` / PKGBUILD) and Debian/Ubuntu (`.deb`)
+- [ ] Integrate active-device heartbeat (`platform: "linux"`) with Settings opt-out
+
+## Phase 4: Windows Desktop (C# / .NET 9 + WinUI 3)
 
 ### Core & Architecture
 
-- [ ] Create `ArgusCore` Swift package (models, `Collector` protocol, SQLite storage layer)
-- [ ] Scaffold Xcode workspace with 3 targets: Main App, Menu-Bar Agent, Privileged Helper Daemon
-- [ ] Set up XPC communication between the app/agent and the privileged helper
-
-### Hardware & System Telemetry
-
-- [ ] Implement CPU and RAM utilization collectors
-- [ ] Implement GPU and NPU utilization collectors (Apple Silicon / IOKit)
-- [ ] Implement temperature sensor readings via privileged helper
-- [ ] Implement screen brightness tracking
-- [ ] Implement live network upload/download speed collector
-
-### Developer Toolkit
-
-- [ ] Build live and listening TCP/UDP port scanner
-- [ ] Add port-to-project mapping (resolve working directory / repo name from PID)
-- [ ] Implement safe process termination (user-owned processes only, confirmation prompt for system processes)
-- [ ] Add Homebrew outdated packages checker (via local `brew` CLI JSON output)
-
-### UI, Storage & Distribution
-
-- [ ] Build AppKit menu-bar status items with live stat icons (handle macOS menu-bar hiding quirks)
-- [ ] Build 360×560 SwiftUI popover for quick metrics and port controls
-- [ ] Build 1200×800 SwiftUI main dashboard with historical charts
-- [ ] Implement local SQLite retention policies and CSV/JSON data export
-- [ ] Integrate minimal active-device heartbeat (`install_id` + `platform`) with Settings opt-out
-- [ ] Configure Developer ID signing, hardened runtime, and Apple notarization
-- [ ] Integrate auto-updater (e.g., Sparkle)
-
-## Phase 2: Windows MVP
-
-### Core & Architecture
-
-- [ ] Finalize Windows implementation stack (e.g., C# / WinUI 3 or Rust + native UI)
+- [ ] Accept ADR-0005 (pin .NET 9, Windows App SDK, MSIX vs. Inno Setup)
 - [ ] Scaffold 3 components: Main Dashboard App, System Tray Agent, Windows Sensor Service
-- [ ] Set up local IPC (Named Pipes / local gRPC) between UI and Sensor Service
+- [ ] Set up local IPC (Named Pipes with ACLs) between UI and Sensor Service
 
 ### Hardware & System Telemetry
 
@@ -66,40 +86,26 @@
 - [ ] Implement safe process termination with user-scope checks and confirmation prompts
 - [ ] Add outdated package checker (`winget` / `scoop` CLI integration)
 
-### UI, Storage & Distribution
+### UI, Storage, Host Mode & Distribution
 
 - [ ] Build system-tray agent with live stat icons and flyout popover
 - [ ] Build main dashboard window matching macOS feature parity
 - [ ] Connect to shared SQLite schema and implement CSV/JSON export
-- [ ] Integrate minimal active-device heartbeat (`install_id` + `platform`) with Settings opt-out
+- [ ] Implement Tier 1 Host Mode (`wss://<host>:48291/argus/v1`)
+- [ ] Integrate minimal active-device heartbeat (`install_id` + `platform: "windows"`) with Settings opt-out
 - [ ] Set up code signing and installer packaging (MSIX / Inno Setup) + auto-updater
 
-## Phase 3: Polish, Pro Features & Monetization
+## Phase 5: Android Companion, Away-From-Home P2P/Relay & Pro Features
 
-- [ ] Define Free vs. Pro feature boundaries
-- [ ] Integrate cross-platform licensing and payment provider (e.g., Lemon Squeezy / Paddle)
-- [ ] Add customizable alert thresholds (high temp, high RAM/CPU, port conflict notifications)
-- [ ] Add long-term trend views and benchmark comparison mode
-- [ ] Optimize idle CPU/RAM footprint across both desktop platforms
+### Android Companion (Kotlin / Jetpack Compose)
 
-## Phase 4: Multi-Device Remote Monitoring & Companion Apps
+- [ ] Scaffold Android companion app implementing `sync-protocol-v1` and `analytics-ping-v1` (`platform: "android"`)
+- [ ] Build QR pairing, Fleet Overview, live multi-host telemetry dashboard, and opt-in safe remote port stop
 
-### Multi-Device Host & Viewer Core
+### Away-From-Home Connectivity & Polish
 
-- [ ] Add "Host Mode" and "Viewer Mode" settings to macOS and Windows apps
-- [ ] Implement local LAN discovery (mDNS / Bonjour) and manual Tailscale/WireGuard host pairing
-- [ ] Add QR-code pairing with pinned TLS certificate fingerprint and scoped bearer token
-- [ ] Build lightweight TLS WebSocket/HTTPS telemetry stream on desktop hosts
-- [ ] Build Fleet Overview and multi-machine switcher in desktop dashboards
-
-### Away-From-Home Connectivity
-
-- [ ] Implement serverless WebRTC signaling worker (e.g., Cloudflare Worker) for direct P2P hole-punching
-- [ ] Implement optional Pro on-demand stateless relay fallback for strict NAT/firewall networks
-
-### iOS & Android Companion Apps
-
-- [ ] Scaffold iOS (SwiftUI) and Android (Kotlin / Jetpack Compose) companion apps
-- [ ] Build live remote hardware dashboard for multiple paired machines
-- [ ] Add push/local alerts for thermal or resource spikes
-- [ ] Add remote port inspection and opt-in safe dev-server stop controls
+- [ ] Implement serverless WebRTC signaling worker (Cloudflare Worker) for direct P2P hole-punching (Tier 2)
+- [ ] Implement optional Pro on-demand stateless relay fallback for strict NAT/firewall networks (Tier 3)
+- [ ] Add push/local alerts for thermal or resource spikes across desktop & mobile
+- [ ] Define Free vs. Pro feature boundaries and integrate licensing (Lemon Squeezy / Paddle)
+- [ ] Add long-term trend views, benchmark comparison mode, and idle CPU/RAM profiling across all desktop platforms

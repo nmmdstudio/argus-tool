@@ -4,10 +4,10 @@
 
 Argus is built around five core principles:
 
-1. **Native-First Performance:** Desktop clients use platform-native UI and system APIs to keep idle CPU and RAM usage minimal.
-2. **Least-Privilege Separation:** Sensitive hardware sensor reads run in an isolated privileged helper/service; the UI and tray agents run strictly in user space.
+1. **Pure-Native Per-Platform Stacks:** Each OS family uses native UI, storage, and system APIs implementing the shared contracts in `shared/` (SQLite schema, export formats, sync protocol)—avoiding a cross-platform Rust/FFI runtime. Within Apple platforms, **macOS and iOS share Swift models and sync code** via `ArgusShared`.
+2. **Least-Privilege Separation:** Sensitive hardware sensor reads run in an isolated privileged helper/service where required by the OS; the UI and tray agents run strictly in user space.
 3. **Offline-First Storage:** All historical telemetry is stored locally in SQLite using a shared schema across platforms, with no cloud database storing user metrics.
-4. **Zero-to-Low-Cost Multi-Device Sync:** Users can monitor multiple machines they own (locally or away from home) using direct LAN/VPN connections, peer-to-peer WebRTC, and an optional Pro stateless relay fallback.
+4. **Zero-to-Low-Cost Multi-Device Sync:** Users can monitor multiple machines they own (locally or away from home) using direct LAN/VPN connections (no Tailscale SDK required), peer-to-peer WebRTC, and an optional Pro stateless relay fallback.
 5. **Privacy-Respecting Analytics:** The only outbound analytics data is a random per-install UUID and platform type to count active devices—no personal, hardware, or usage telemetry.
 
 ---
@@ -54,7 +54,9 @@ Argus is built around five core principles:
 ### Stack
 
 - **Language & UI:** Swift, SwiftUI (dashboard & popover), AppKit (menu-bar `NSStatusItem` management for reliable live stat rendering and macOS menu-bar visibility handling).
-- **Shared Package:** `ArgusCore` Swift Package containing metric models, the `Collector` protocol, SQLite persistence, and export utilities.
+- **Swift Package (`macos/Packages/ArgusCore`):** Split into two targets:
+  - **`ArgusShared`** (`.macOS` + `.iOS`): Platform-agnostic `Codable` metric snapshot models, `sync-v1` protocol frames, QR pairing payload, and WebSocket/TLS fingerprint pinning helpers shared directly with the iOS companion app.
+  - **`ArgusCore`** (`.macOS` only): `Collector` protocol, telemetry collectors, `PortMonitor`, SQLite persistence, export utilities, and Host Mode TLS WebSocket server.
 
 ### Components
 
@@ -80,12 +82,12 @@ Argus is built around five core principles:
 
 ---
 
-## 4. Windows Architecture
+## 4. Windows Architecture (Planned — Phase 4)
 
 ### Stack
 
-- **Language & UI:** C# / .NET with **WinUI 3** (or Rust core + native WinUI/Win32 shell) for low memory overhead and native Windows 11 styling.
-- **Shared Contract:** Implements the same SQLite schema, export formats, and collector cadence as `ArgusCore`.
+- **Language & UI:** C# / .NET 9 with **WinUI 3** (Windows App SDK, proposed in `docs/adr/0005-windows-stack.md`) for low memory overhead and native Windows 11 styling.
+- **Shared Contract:** Implements the same SQLite schema, export formats, and `sync-v1` protocol as macOS and Linux.
 
 ### Components
 
@@ -115,7 +117,7 @@ Argus is built around five core principles:
 
 ## 5. Shared Data & Storage Layer
 
-Both macOS and Windows write to a local **SQLite** database in WAL (Write-Ahead Logging) mode to prevent UI stalls during concurrent reads and writes.
+All desktop platforms (macOS, Linux, Windows) write to a local **SQLite** database in WAL (Write-Ahead Logging) mode to prevent UI stalls during concurrent reads and writes.
 
 ### Retention & Downsampling
 
@@ -127,7 +129,7 @@ Both macOS and Windows write to a local **SQLite** database in WAL (Write-Ahead 
 
 ## 6. Multi-Device Remote Monitoring & Companion Apps
 
-Argus supports monitoring multiple user-owned machines (e.g., a Mac Studio AI server and a Windows gaming/media server) from a primary laptop (macOS/Windows) and future mobile companion apps (iOS in SwiftUI, Android in Kotlin/Jetpack Compose).
+Argus supports monitoring multiple user-owned machines (e.g., a Mac Studio AI server, a Linux box, or a Windows gaming/media server) from a primary laptop and mobile companion apps (iOS in SwiftUI — **v0.1 prototype**, Android in Kotlin/Jetpack Compose — **Phase 5**).
 
 ### Host & Viewer Model
 
@@ -136,9 +138,10 @@ Argus supports monitoring multiple user-owned machines (e.g., a Mac Studio AI se
 
 ### Progressive Connection Tiers (Zero-to-Low Server Cost)
 
-1. **Tier 1 — Direct LAN & Personal Mesh VPN (MVP, $0 developer infra):**
-   - On the same local network, hosts advertise via **mDNS / Bonjour** (`_argus._tcp.local`).
-   - Away from home (5G, café Wi-Fi, etc.), viewers connect directly to the host's **Tailscale, WireGuard, or ZeroTier** private IP using the exact same TLS WebSocket/HTTPS endpoint.
+1. **Tier 1 — Direct LAN & Personal Mesh VPN (v0.1 Prototype, $0 developer infra):**
+   - On the same local network, hosts advertise via **mDNS / Bonjour** (`_argus._tcp.local.`).
+   - Away from home (5G, café Wi-Fi, etc.), viewers connect directly to the host's **Tailscale, WireGuard, or ZeroTier** private IP using the exact same TLS WebSocket/HTTPS endpoint (`wss://<host>:48291/argus/v1`) — **no Tailscale SDK integration is required**.
+   - Pairing QR codes carry an ordered `hosts` list that can include both the host's LAN IP and an auto-detected Tailscale `100.64.0.0/10` IP from local interfaces.
 2. **Tier 2 — Peer-to-Peer WebRTC DataChannels (Post-MVP, near-$0 developer infra):**
    - For zero-config remote access without a VPN, a lightweight serverless signaling worker (e.g., Cloudflare Worker) exchanges connection handshakes so the host and viewer establish a direct, end-to-end encrypted P2P connection via STUN/ICE hole-punching.
    - Telemetry streams directly device-to-device without passing through developer servers.
@@ -165,8 +168,24 @@ Argus supports monitoring multiple user-owned machines (e.g., a Mac Studio AI se
 
 Argus does not collect usage telemetry, crash dumps, or hardware profiles. The only outbound analytics call is a lightweight active-device heartbeat used to count total users by platform.
 
-- **Payload:** `{ "install_id": "<random-uuid-v4>", "platform": "macos | windows | ios | android" }`
+- **Payload:** `{ "install_id": "<random-uuid-v4>", "platform": "macos | linux | windows | ios | android" }`
 - **ID Generation:** A random UUIDv4 generated once on first launch and stored locally—never derived from hardware IDs, MAC addresses, or user accounts.
 - **Frequency:** Sent once per app launch (throttled to at most once every 24 hours).
 - **Server-Side Handling:** Upserts `(install_id, platform, last_seen_date)` without storing IP addresses, user agents, or request headers.
 - **User Control:** Users can disable the active-device ping at any time in Settings.
+
+---
+
+## 9. Linux Architecture (Planned — Arch & Debian/Ubuntu, Phase 3)
+
+### Stack & Scope
+- Native Linux desktop app, system-tray agent, and optional minimal sensor helper implementing the exact contracts in `shared/` (SQLite schema, `export-v1`, `sync-protocol-v1`, `analytics-ping-v1`).
+- Specific UI toolkit and implementation language will be locked in a dedicated Linux ADR before Phase 3 kickoff.
+
+### Telemetry & Developer APIs (Planned)
+- **CPU / RAM / Thermals / Brightness / Network:** `/proc` (`stat`, `meminfo`, `net/dev`) and `/sys` (`hwmon`, `class/backlight`, GPU sysfs counters / vendor APIs).
+- **Ports & Processes:** `/proc/net/tcp*`, `/proc/net/udp*`, `/proc/<pid>/fd`, and `/proc/<pid>/cwd` for port-to-project mapping and UID-scoped process control.
+- **Package Updates:** `pacman` / `checkupdates` (Arch Linux) and `apt` (Debian/Ubuntu).
+
+### Packaging (Planned)
+- Native packages for **Arch Linux** (`.pkg.tar.zst` / PKGBUILD) and **Debian/Ubuntu** (`.deb`).

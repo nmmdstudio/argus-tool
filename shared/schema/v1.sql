@@ -3,7 +3,8 @@
 -- =============================================================================
 -- Single source of truth for the local telemetry database, implemented by BOTH
 -- platforms against this exact file:
---   * macOS:   macos/Packages/ArgusCore  (GRDB.swift)           — Milestone M1
+--   * macOS:   macos/Packages/ArgusCore  (SQLite3 C API — zero external
+--                                    dependencies)              — Milestone M1
 --   * Windows: windows/Argus.Core        (Microsoft.Data.Sqlite) — Milestone M5
 --
 -- Design contracts (see docs/adr/0003-sqlite-concurrency-and-rollups.md):
@@ -30,7 +31,8 @@
 
 -- -----------------------------------------------------------------------------
 -- schema_migrations — applied by each platform's migration runner
---   macOS: GRDB DatabaseMigrator | Windows: TODO(store) tiny runner in Argus.Core
+--   macOS: ArgusCore MetricsStore seeds the baseline row on first open |
+--   Windows: TODO(store) tiny runner in Argus.Core
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS schema_migrations (
     version           INTEGER PRIMARY KEY,   -- monotonically increasing
@@ -38,8 +40,8 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
     applied_at_millis INTEGER NOT NULL
 );
 
--- TODO(store): seed on first run:
---   INSERT INTO schema_migrations (version, name, applied_at_millis)
+-- Baseline row, seeded on first open (ArgusCore MetricsStore):
+--   INSERT OR IGNORE INTO schema_migrations (version, name, applied_at_millis)
 --   VALUES (1, 'v1-baseline', <now_ms>);
 -- TODO(schema): define migration policy — additive-only within v1; destructive
 --   changes require a new versioned file (v2.sql), never edits to this one.
@@ -88,9 +90,12 @@ CREATE TABLE IF NOT EXISTS raw_samples (
     -- Thermals ------------------------------------------------------------------------
     cpu_temp_c        REAL,                 -- CPU/package die temp, degrees C
     gpu_temp_c        REAL,
-    thermal_state     TEXT,                 -- 'nominal'|'fair'|'serious'|'critical'
-                                             -- TODO(schema): define the Windows
-                                             -- thermal-zone mapping to this enum.
+    thermal_state     TEXT,                 -- 'nominal'|'warning'|'critical' —
+                                             -- mirrors MemoryMetrics.Pressure so
+                                             -- the enum round-trips losslessly
+                                             -- through raw_samples; a distinct
+                                             -- thermal-pressure enum lands with
+                                             -- the per-zone sensor detail table.
     -- TODO(schema): fan rpm columns? per-zone temp detail table? Decide after
     --   the M1 spike shows what is reliably readable unprivileged.
 
@@ -109,7 +114,7 @@ CREATE TABLE IF NOT EXISTS raw_samples (
     availability_mask INTEGER NOT NULL DEFAULT 0
     -- Bitfield: bit set = domain reported this tick. Single source of truth for
     -- "sensor missing" vs "legitimately NULL value".
-    -- TODO(schema): lock bit assignments here:
+    -- Bit assignments (locked; matches ArgusCore MetricsStore):
     --   0=cpu  1=ram  2=gpu  3=npu  4=thermals  5=brightness  6=network
 );
 
@@ -140,9 +145,17 @@ CREATE TABLE IF NOT EXISTS rollup_1m (
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS rollup_15m (
     bucket_start_millis INTEGER PRIMARY KEY,
-    sample_count        INTEGER NOT NULL    -- number of 1m buckets rolled up
-    -- TODO(schema): copy the exact rollup_1m triplet column set here so both
-    --   tables stay query-compatible; any mismatch is a spec bug.
+    sample_count        INTEGER NOT NULL,   -- number of 1m buckets rolled up (SUM)
+
+    cpu_total_pct_min   REAL, cpu_total_pct_avg   REAL, cpu_total_pct_max   REAL,
+    mem_used_bytes_min  INTEGER, mem_used_bytes_avg INTEGER, mem_used_bytes_max INTEGER,
+    gpu_util_pct_min    REAL, gpu_util_pct_avg    REAL, gpu_util_pct_max    REAL,
+    npu_util_pct_min    REAL, npu_util_pct_avg    REAL, npu_util_pct_max    REAL,
+    cpu_temp_c_min      REAL, cpu_temp_c_avg      REAL, cpu_temp_c_max      REAL,
+    net_rx_bytes_sec_min REAL, net_rx_bytes_sec_avg REAL, net_rx_bytes_sec_max REAL,
+    net_tx_bytes_sec_min REAL, net_tx_bytes_sec_avg REAL, net_tx_bytes_sec_max REAL
+    -- The triplet column set is IDENTICAL to rollup_1m: both rollup tables must
+    -- stay query-compatible; any mismatch is a spec bug.
 );
 
 -- -----------------------------------------------------------------------------
@@ -179,12 +192,12 @@ CREATE INDEX IF NOT EXISTS idx_raw_samples_ts ON raw_samples (ts_millis);
 -- Deliberately NOT triggers: pruning must be batched, interruptible, and
 -- low-priority so it never competes with UI reads.
 -- -----------------------------------------------------------------------------
--- TODO(store): implement + unit-test identically on BOTH platforms; run every
---   ~10 minutes off the UI thread:
---   DELETE FROM raw_samples WHERE ts_millis           < :now_ms - 86400000;
---   DELETE FROM rollup_1m  WHERE bucket_start_millis < :now_ms - 2592000000;
---   DELETE FROM rollup_15m WHERE bucket_start_millis < :now_ms - 2592000000;
--- TODO(store): pick a space-recovery strategy: PRAGMA auto_vacuum = INCREMENTAL
---   + periodic incremental_vacuum, or a scheduled VACUUM during idle.
+-- Implemented on macOS by MetricsStore.prune(now:) (ArgusCore); mirror it on
+--   Windows (M5) and run it every ~10 minutes off the UI thread:
+--   DELETE FROM raw_samples  WHERE ts_millis           < :now_ms - 86400000;   -- 24h
+--   DELETE FROM rollup_1m    WHERE bucket_start_millis < :now_ms - 2592000000; -- 30d
+--   DELETE FROM rollup_15m   WHERE bucket_start_millis < :now_ms - 2592000000; -- 30d
+-- Space recovery (decided): PRAGMA auto_vacuum = INCREMENTAL at open +
+--   PRAGMA incremental_vacuum(64) after each prune batch.
 -- TODO(store): sanity-check DB size at 1s cadence (~86,400 raw rows/day) and
 --   confirm the rollup horizon (30 days vs 1 year) against size targets.

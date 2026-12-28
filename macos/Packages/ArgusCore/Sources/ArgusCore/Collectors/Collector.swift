@@ -1,3 +1,4 @@
+import ArgusShared
 import Foundation
 
 /// A telemetry source polled by the `CollectorBus`.
@@ -59,10 +60,6 @@ public struct CollectionResult: Sendable {
 }
 
 /// Runs the collectors on a schedule and hands results to the store/UI.
-///
-/// TODO(M1): Add the polling loop (1s cadence, AsyncStream of results) with
-/// pause/resume for App Nap and low-power mode. Per ADR-003, batch writes into
-/// the MetricsStore ring buffer from here, never per-sample disk writes.
 public actor CollectorBus {
     private let collectors: [any Collector]
 
@@ -79,12 +76,79 @@ public actor CollectorBus {
             do {
                 samples.append(contentsOf: try await collector.collect())
             } catch {
-                // TODO(M1): route through os.Logger with the collector id + correlation id.
                 failures.append(
                     CollectorFailure(collectorID: collector.id, message: String(describing: error))
                 )
             }
         }
         return CollectionResult(samples: samples, failures: failures)
+    }
+
+    /// Assemble a `SystemSnapshot` from a collection cycle when both CPU and Memory are present.
+    public static func aggregateSnapshot(
+        from result: CollectionResult,
+        fallbackTimestamp: Date = .now
+    ) -> SystemSnapshot? {
+        var cpu: CpuMetrics?
+        var memory: MemoryMetrics?
+        var gpu: GpuMetrics?
+        var npu: NpuMetrics?
+        var thermal: ThermalReading?
+        var network: NetworkThroughput?
+        var brightness: DisplayBrightness?
+        var latestTimestamp: Date?
+
+        for sample in result.samples {
+            if latestTimestamp == nil || sample.timestamp > latestTimestamp! {
+                latestTimestamp = sample.timestamp
+            }
+            switch sample.payload {
+            case let .cpu(value): cpu = value
+            case let .memory(value): memory = value
+            case let .gpu(value): gpu = value
+            case let .npu(value): npu = value
+            case let .thermal(value): thermal = value
+            case let .network(value): network = value
+            case let .brightness(value): brightness = value
+            }
+        }
+
+        guard let cpu, let memory else {
+            return nil
+        }
+
+        return SystemSnapshot(
+            timestamp: latestTimestamp ?? fallbackTimestamp,
+            cpu: cpu,
+            memory: memory,
+            gpu: gpu,
+            npu: npu,
+            thermal: thermal,
+            network: network ?? NetworkThroughput(bytesPerSecondIn: 0, bytesPerSecondOut: 0),
+            brightness: brightness
+        )
+    }
+
+    /// Poll continuously on `interval` and yield aggregated `SystemSnapshot` values.
+    public func stream(interval: Duration = .seconds(1)) -> AsyncStream<SystemSnapshot> {
+        AsyncStream { continuation in
+            let task = Task { [weak self] in
+                guard let self else {
+                    continuation.finish()
+                    return
+                }
+                while !Task.isCancelled {
+                    let result = await self.runOnce()
+                    if let snapshot = Self.aggregateSnapshot(from: result) {
+                        continuation.yield(snapshot)
+                    }
+                    try? await Task.sleep(for: interval)
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
     }
 }

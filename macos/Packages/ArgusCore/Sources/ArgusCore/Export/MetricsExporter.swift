@@ -57,4 +57,92 @@ public enum MetricsExporter {
         // comma (none can today — all fields are numeric or fixed vocabulary).
         return fields.joined(separator: ",")
     }
+
+    // MARK: - export-v1 envelope (shared/specs/export-v1.md §5)
+
+    /// Wrap snapshots in the canonical `export-v1` JSON envelope so files from
+    /// macOS and Windows are structurally identical:
+    ///
+    ///     { "spec": "argus-export", "version": 1, "generated_at": "<iso8601>",
+    ///       "tier": "raw|1m|15m", "window": { "start": …, "end": … },
+    ///       "host": { "platform": …, "argus_version": … }, "samples": [...] }
+    ///
+    /// `samples` uses the exact same per-snapshot encoding as `json(from:)`.
+    public static func exportEnvelopeJSON(
+        snapshots: [SystemSnapshot],
+        tier: MetricsStore.ExportTier,
+        windowStart: Date,
+        windowEnd: Date,
+        platform: String = "macos",
+        argusVersion: String = "0.1.0"
+    ) throws -> Data {
+        let envelope = Envelope(
+            spec: "argus-export",
+            version: 1,
+            generatedAt: Date(),
+            tier: tier.rawValue,
+            window: .init(start: windowStart, end: windowEnd),
+            host: .init(platform: platform, argusVersion: argusVersion),
+            samples: snapshots
+        )
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys]
+        return try encoder.encode(envelope)
+    }
+
+    /// `argus_<tier>_<start>_<end>.<ext>` with UTC `yyyyMMdd'T'HHmmss'Z'`
+    /// timestamps — no colons, safe for every filesystem (export-v1 §4), and
+    /// a leading dot on `fileExtension` is stripped.
+    public static func suggestedFilename(
+        tier: MetricsStore.ExportTier,
+        fileExtension: String,
+        start: Date,
+        end: Date
+    ) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+
+        var ext = fileExtension
+        while ext.hasPrefix(".") {
+            ext.removeFirst()
+        }
+
+        return "argus_\(tier.rawValue)_\(formatter.string(from: start))_\(formatter.string(from: end)).\(ext)"
+    }
+
+    /// Codable mirror of the export-v1 §5 envelope. Private so the published
+    /// JSON shape is only produced (and verified) through `exportEnvelopeJSON`.
+    private struct Envelope: Codable {
+        struct Window: Codable {
+            let start: Date
+            let end: Date
+        }
+
+        struct Host: Codable {
+            let platform: String
+            let argusVersion: String
+
+            enum CodingKeys: String, CodingKey {
+                case platform
+                case argusVersion = "argus_version"
+            }
+        }
+
+        let spec: String
+        let version: Int
+        let generatedAt: Date
+        let tier: String
+        let window: Window
+        let host: Host
+        let samples: [SystemSnapshot]
+
+        enum CodingKeys: String, CodingKey {
+            case spec, version, tier, window, host, samples
+            case generatedAt = "generated_at"
+        }
+    }
 }
