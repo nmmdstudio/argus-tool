@@ -1,0 +1,21 @@
+# Argus Tier 3 pro stateless relay — shared/specs/sync-protocol-v1.md §1.
+name = "argus-pro-relay"
+main = "src/index.mjs"
+compatibility_date = "2025-12-01"
+
+# Keep off: request logs can capture headers/IPs, which the privacy spec forbids.
+[observability]
+enabled = false
+
+# Stateless relay Durable Object. ZERO state.storage calls anywhere in the
+# relay class — packets live in memory only while both sockets are open.
+[[durable_objects.bindings]]
+name = "STATELESS_RELAY"
+class_name = "StatelessRelay"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["StatelessRelay"]
+
+# Secrets (set with `wrangler secret put <NAME>`):
+#   PRO_RELAY_TOKEN — bearer token gating relay allocation (Pro license seam)

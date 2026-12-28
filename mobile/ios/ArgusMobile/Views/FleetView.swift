@@ -2,6 +2,9 @@ import ArgusShared
 import SwiftUI
 
 /// Root screen: the Macs this phone is paired with, plus Argus hosts visible on the LAN.
+///
+/// Layering (docs/design/DESIGN.md §2): the ambient canvas sits at the back, the list rows are
+/// solid content, and only the summary pills and the system toolbar float above as glass.
 struct FleetView: View {
     let hostStore: HostStore
 
@@ -21,6 +24,17 @@ struct FleetView: View {
                 pairedSection
                 discoveredSection
             }
+            .scrollContentBackground(.hidden)
+            .background {
+                ArgusAmbientBackground()
+            }
+            .argusSoftScrollEdge()
+            .argusFloatingHeader {
+                FleetSummaryPills(
+                    pairedCount: hostStore.hosts.count,
+                    discoveredCount: discoveredHosts.count
+                )
+            }
             .navigationTitle("Argus")
             .navigationDestination(for: PairedHost.ID.self) { hostID in
                 if let host = hostStore.hosts.first(where: { $0.id == hostID }) {
@@ -34,6 +48,8 @@ struct FleetView: View {
                 }
             }
             .toolbar {
+                // Toolbar items are system chrome: iOS 26+ draws this on Liquid Glass itself,
+                // so it must not get a glass style of its own (that would be glass on glass).
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         pairingRequest = PairingRequest()
@@ -122,6 +138,61 @@ struct FleetView: View {
     }
 }
 
+// MARK: - Floating summary
+
+/// Glass count pills that float above the list: how many Macs are paired and how many Argus
+/// hosts are visible on the network right now.
+private struct FleetSummaryPills: View {
+    let pairedCount: Int
+    let discoveredCount: Int
+
+    var body: some View {
+        ArgusGlassContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                pill(systemImage: "desktopcomputer", count: pairedCount, label: "Paired")
+
+                if discoveredCount == 0 {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Searching LAN")
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .argusGlassSurface()
+                    .accessibilityElement(children: .combine)
+                } else {
+                    pill(systemImage: "dot.radiowaves.left.and.right", count: discoveredCount, label: "Nearby")
+                }
+
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+    }
+
+    private func pill(systemImage: String, count: Int, label: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: systemImage)
+                .foregroundStyle(.secondary)
+            Text(verbatim: "\(count)")
+                .fontWeight(.semibold)
+                .monospacedDigit()
+                .contentTransition(.numericText())
+            Text(label)
+        }
+        .font(.subheadline.weight(.medium))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .argusGlassSurface()
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - Rows (content layer: solid, never glass)
+
 private struct PairedHostRow: View {
     let host: PairedHost
 
@@ -143,7 +214,7 @@ private struct PairedHostRow: View {
             Spacer(minLength: 8)
             PermissionBadge(permission: host.permission)
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
     }
 
@@ -173,6 +244,7 @@ private struct DiscoveredHostRow: View {
                     .foregroundStyle(.primary)
                 Text(detail)
                     .font(.caption)
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -180,14 +252,15 @@ private struct DiscoveredHostRow: View {
             if isPaired {
                 Label("Paired", systemImage: "checkmark.circle.fill")
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(.green)
+                    .foregroundStyle(ArgusTheme.positive)
             } else {
                 Image(systemName: "qrcode.viewfinder")
                     .foregroundStyle(.tint)
             }
         }
-        .padding(.vertical, 2)
-        .contentShape(Rectangle())
+        .padding(.vertical, 4)
+        .frame(minHeight: ArgusTheme.minimumHitTarget)
+        .contentShape(.rect)
         .accessibilityElement(children: .combine)
         .accessibilityHint(isPaired ? "" : "Opens pairing")
     }
@@ -204,20 +277,19 @@ private struct DiscoveredHostRow: View {
     }
 }
 
-/// `RO` / `RW` capsule. Read-write is tinted because it allows stopping remote processes.
+/// `RO` / `RW` tonal badge for content rows. Solid on purpose: it sits inside list rows, and
+/// the glass version of this badge lives only in the host detail's floating header.
 struct PermissionBadge: View {
     let permission: SyncPermission
 
     var body: some View {
+        let tint = ArgusTheme.permission(permission)
         Text(permission.badge)
             .font(.caption2.weight(.bold))
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
-            .foregroundStyle(permission == .rw ? Color.orange : Color.secondary)
-            .background(
-                (permission == .rw ? Color.orange : Color.secondary).opacity(0.15),
-                in: Capsule()
-            )
+            .foregroundStyle(tint)
+            .background(tint.opacity(0.15), in: Capsule())
             .accessibilityLabel(permission == .rw ? "Remote stop allowed" : "Read-only")
     }
 }

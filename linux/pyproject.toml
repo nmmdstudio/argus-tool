@@ -1,0 +1,27 @@
+# Argus Linux — pure-native Python package (ADR-0006).
+# Core/CLI/sync-server/tests: ZERO required dependencies (stdlib only).
+# The GTK4/libadwaita UI is the optional [gui] extra (PyGObject).
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "argus-linux"
+version = "0.1.0"
+description = "Argus — native Linux system monitor & developer toolkit (GTK4/libadwaita, stdlib-only core)"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Argus Team" }]
+keywords = ["system-monitor", "telemetry", "gtk4", "libadwaita"]
+dependencies = []  # core: Python stdlib only (ADR-0006)
+
+[project.optional-dependencies]
+gui = ["PyGObject>=3.44"]
+
+[project.scripts]
+argus-probe = "argus_linux.cli:main"
+
+[tool.setuptools]
+packages = ["argus_linux", "argus_linux.ui"]

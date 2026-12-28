@@ -1,0 +1,15 @@
+Package: argus
+Version: 0.1.0
+Section: admin
+Priority: optional
+Architecture: all
+Depends: python3 (>= 3.9), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, openssl
+Recommends: systemd
+Maintainer: Argus Team <dev@argus.app>
+Description: Native system monitor and developer toolkit (GTK4/libadwaita)
+ Argus tracks CPU, memory, GPU, thermals, network and display telemetry in a
+ local SQLite store (24h raw, 30d rollups), maps listening ports to projects,
+ checks outdated packages, and can serve read-only sync-v1 telemetry to
+ paired viewers over TLS.
+ .
+ The core is pure Python stdlib (ADR-0006); the UI is GTK4 + libadwaita.

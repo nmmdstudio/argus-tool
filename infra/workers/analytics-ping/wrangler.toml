@@ -1,0 +1,24 @@
+# Argus analytics ping worker — implements shared/specs/analytics-ping-v1.md
+name = "argus-analytics-ping"
+main = "src/index.mjs"
+compatibility_date = "2025-12-01"
+
+# Keep off: request logs can capture headers/IPs, which the privacy spec forbids.
+[observability]
+enabled = false
+
+# D1 binding. Create with: wrangler d1 create argus-analytics
+# then paste the returned database_id below and apply the schema with:
+#   wrangler d1 migrations apply argus-analytics --remote
+[[d1_databases]]
+binding = "DB"
+database_name = "argus-analytics"
+database_id = "00000000-0000-0000-0000-000000000000" # TODO: replace via `wrangler d1 create`
+migrations_dir = "migrations"
+
+# Daily 03:00 UTC purge of rows idle for > 180 days (spec §5).
+[triggers]
+crons = ["0 3 * * *"]
+
+# Secrets (set with `wrangler secret put <NAME>`):
+#   STATS_TOKEN — bearer token required by GET /v1/stats

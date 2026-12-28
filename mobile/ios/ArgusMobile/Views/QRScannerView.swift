@@ -5,10 +5,14 @@ import UIKit
 /// Camera pane for the pairing sheet. Resolves camera availability and permission first and
 /// shows an explanatory fallback instead of a black preview when scanning isn't possible.
 struct QRScannerPane: View {
+    /// Problem with the last scanned code, shown in the overlay; `nil` while searching.
+    let status: String?
     /// Called on the main actor with each newly seen QR string.
     let onCode: (String) -> Void
-    /// Lets the fallback states send the user to the paste / manual tab.
+    /// Sends the user to the paste / manual tab.
     let onUseManualEntry: () -> Void
+    /// Dismisses pairing altogether.
+    let onCancel: () -> Void
 
     private enum Access: Equatable {
         case checking
@@ -61,29 +65,24 @@ struct QRScannerPane: View {
         }
     }
 
+    /// The live camera feed is the content layer here; the hint, status and buttons float on
+    /// it as glass, which is exactly the kind of rich, moving backdrop Liquid Glass is for.
     private var scanner: some View {
         QRScannerRepresentable(onCode: onCode) {
             access = .unavailable("The camera couldn't be started. Paste the pairing code instead.")
         }
         .overlay {
             RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .strokeBorder(.white.opacity(0.9), lineWidth: 3)
+                .strokeBorder(.white, lineWidth: 3)
                 .aspectRatio(1, contentMode: .fit)
-                .padding(48)
+                .padding(56)
                 .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
-        .overlay(alignment: .bottom) {
-            Text("Point the camera at the pairing QR code shown by Argus on your Mac.")
-                .font(.footnote)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(.black.opacity(0.55), in: Capsule())
-                .padding()
+        .overlay {
+            QRScannerOverlay(status: status, onUseManualEntry: onUseManualEntry, onCancel: onCancel)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .accessibilityLabel("QR code scanner")
+        .clipShape(.rect(cornerRadius: 24, style: .continuous))
     }
 
     private static func resolveAccess() async -> Access {
@@ -102,6 +101,82 @@ struct QRScannerPane: View {
             return .denied
         }
         #endif
+    }
+}
+
+/// Floating glass controls over the camera preview: scan status and a close button at the top,
+/// the hint and the manual-entry escape hatch at the bottom. All of them share one container,
+/// so no glass surface ever sits on another.
+///
+/// The two buttons are interactive glass surfaces rather than `argusGlassButtonStyle()`: its
+/// pre-iOS 26 fallback is a tinted bordered button, which is not legible over a camera feed,
+/// whereas the surface falls back to a material.
+struct QRScannerOverlay: View {
+    let status: String?
+    let onUseManualEntry: () -> Void
+    let onCancel: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ArgusGlassContainer(spacing: 12) {
+            VStack(spacing: 12) {
+                HStack(alignment: .top, spacing: 10) {
+                    statusPill
+                    Spacer(minLength: 0)
+                    Button(action: onCancel) {
+                        Image(systemName: "xmark")
+                            .font(.body.weight(.semibold))
+                            .frame(width: ArgusTheme.minimumHitTarget, height: ArgusTheme.minimumHitTarget)
+                            .argusGlassSurface(in: Circle(), interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Cancel Pairing")
+                }
+
+                Spacer(minLength: 0)
+
+                Text("Point the camera at the pairing QR code shown by Argus on your Mac.")
+                    .font(.footnote)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .argusGlassSurface(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+
+                Button(action: onUseManualEntry) {
+                    Label("Enter Code Manually", systemImage: "keyboard")
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 18)
+                        .frame(minHeight: ArgusTheme.minimumHitTarget)
+                        .argusGlassSurface(interactive: true)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(12)
+        }
+        // A camera feed can be any brightness, so the controls always use the dark glass
+        // appearance (light text), as camera interfaces conventionally do.
+        .environment(\.colorScheme, .dark)
+        .animation(reduceMotion ? nil : .smooth, value: status)
+        .onChange(of: status) { _, newStatus in
+            if let newStatus {
+                AccessibilityNotification.Announcement(newStatus).post()
+            }
+        }
+    }
+
+    private var statusPill: some View {
+        Label {
+            Text(status ?? "Looking for a pairing code…")
+        } icon: {
+            Image(systemName: status == nil ? "qrcode.viewfinder" : "exclamationmark.triangle.fill")
+                .foregroundStyle(status == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(ArgusTheme.destructive))
+        }
+        .font(.footnote.weight(.medium))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .argusGlassSurface(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }
 

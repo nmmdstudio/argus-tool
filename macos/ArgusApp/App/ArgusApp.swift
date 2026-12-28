@@ -11,6 +11,11 @@ struct ArgusApp: App {
             DashboardView(runtime: appDelegate.runtime)
         }
         .defaultSize(width: 1200, height: 800)
+
+        Settings {
+            SettingsContentView(runtime: appDelegate.runtime)
+                .frame(width: 520, height: 420)
+        }
     }
 }
 
@@ -29,8 +34,6 @@ final class ArgusAppDelegate: NSObject, NSApplicationDelegate {
         controller.install()
         statusBarController = controller
 
-        // Start in menu-bar-only mode when launched without opening the dashboard,
-        // or show the dashboard if a window is already visible.
         windowCloseObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification,
             object: nil,
@@ -58,7 +61,6 @@ final class ArgusAppDelegate: NSObject, NSApplicationDelegate {
         if let dashboardWindow = NSApp.windows.first(where: { $0.title == "Argus Dashboard" }) {
             dashboardWindow.makeKeyAndOrderFront(nil)
         } else {
-            // Re-open the SwiftUI window scene if closed.
             let hosting = NSHostingController(rootView: DashboardView(runtime: runtime))
             let window = NSWindow(contentViewController: hosting)
             window.title = "Argus Dashboard"

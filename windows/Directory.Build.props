@@ -1,0 +1,16 @@
+<Project>
+  <!--
+    Common build settings for every project in the Windows solution (ADR-0005).
+    C# 13 ships with .NET 9; pinned explicitly so an older global SDK cannot
+    silently downgrade language features.
+  -->
+  <PropertyGroup>
+    <LangVersion>13</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <Version>0.1.0</Version>
+    <Deterministic>true</Deterministic>
+    <NeutralLanguage>en-US</NeutralLanguage>
+  </PropertyGroup>
+</Project>

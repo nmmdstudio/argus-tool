@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Argus
+GenericName=System Monitor
+Comment=Native hardware telemetry, listening ports, and package updates
+Exec=argus
+TryExec=argus
+Icon=argus
+Terminal=false
+Categories=System;Monitor;Utility;
+Keywords=system;monitor;cpu;gpu;memory;ports;temperature;
+StartupWMClass=dev.argus.Argus
+X-GNOME-UsesNotifications=false

@@ -75,7 +75,7 @@ public actor HostSyncServer {
 
         let (identity, certificate) = try Self.loadOrCreateIdentity(in: storageDirectory)
         let fingerprint = TLSIdentitySupport.sha256Hex(of: certificate)
-        let token = Self.generateToken()
+        let token = try Self.loadOrCreateToken(in: storageDirectory)
         let hosts = candidateHostsOverride ?? NetworkAddressDetector.candidateHostAddresses()
 
         self.currentFingerprint = fingerprint
@@ -315,6 +315,37 @@ public actor HostSyncServer {
         let metadata = NWProtocolWebSocket.Metadata(opcode: .text)
         let context = NWConnection.ContentContext(identifier: "syncFrame", metadata: [metadata])
         connection.send(content: data, contentContext: context, isComplete: true, completion: .contentProcessed { _ in })
+    }
+
+    private static func loadOrCreateToken(in directory: URL) throws -> String {
+        let fm = FileManager.default
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        let tokenURL = directory.appendingPathComponent("host-token")
+        if let existing = try? String(contentsOf: tokenURL, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           existing.count >= 32 {
+            return existing
+        }
+        let token = generateToken()
+        try token.write(to: tokenURL, atomically: true, encoding: .utf8)
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tokenURL.path)
+        return token
+    }
+
+    /// Generates and persists a fresh bearer token (revoking prior pairings on next restart or reconnect).
+    public func rotateToken() throws -> PairingPayload? {
+        let fm = FileManager.default
+        try fm.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
+        let tokenURL = storageDirectory.appendingPathComponent("host-token")
+        let token = Self.generateToken()
+        try token.write(to: tokenURL, atomically: true, encoding: .utf8)
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tokenURL.path)
+        currentToken = token
+        for connection in activeConnections.values {
+            connection.cancel()
+        }
+        activeConnections.removeAll()
+        return pairingPayload()
     }
 
     private static func generateToken() -> String {

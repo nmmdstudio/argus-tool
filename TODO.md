@@ -45,12 +45,12 @@
 
 ## Phase 2: macOS Full MVP & Release
 
-- [ ] Add GRDB.swift SQLite WAL store, 24h raw retention, 1m/15m rollups, and CSV/JSON export (`export-v1`)
-- [ ] Build full 1200×800 SwiftUI dashboard with Swift Charts historical views (1h / 24h / 7d / 30d)
-- [ ] Add Homebrew outdated packages checker (`brew outdated --json=v2`)
+- [x] Add persistent SQLite3 WAL store (`MetricsStore`), 24h raw retention, 1m/15m rollups, and CSV/JSON export (`export-v1`)
+- [x] Build full 1200×800 SwiftUI dashboard with Swift Charts historical views (Live / 1h / 24h / 7d / 30d) and macOS 26+/27 Liquid Glass chrome
+- [x] Add Homebrew outdated packages checker (`brew outdated --json=v2`)
 - [ ] Scaffold `ArgusHelper` (`SMAppService.daemon` + XPC) only for sensors confirmed to require elevation in ADR-002
-- [ ] Add `Launch at Login` via `SMAppService.mainApp`
-- [ ] Integrate minimal active-device heartbeat (`install_id` + `platform: "macos"`) with Settings opt-out
+- [x] Add `Launch at Login` via `SMAppService.mainApp`
+- [x] Integrate minimal active-device heartbeat (`install_id` + `platform: "macos"`) with Settings opt-out (endpoint pending worker deploy)
 - [ ] Configure Developer ID signing, hardened runtime, Apple notarization, DMG packaging, and Sparkle 2 auto-updater
 
 ## Phase 3: Linux Desktop (Arch & Debian/Ubuntu)

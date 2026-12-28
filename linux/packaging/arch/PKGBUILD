@@ -1,0 +1,50 @@
+# Argus — Arch Linux package (ADR-0006).
+# Build & install:  makepkg -si  (from linux/packaging/arch/)
+# TODO(release): point `source` at the tagged release tarball + real checksum.
+
+# Maintainer: Argus Team <dev@argus.app>
+pkgname=argus
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Native system monitor & developer toolkit: telemetry, ports, updates, sync-v1 host mode (GTK4/libadwaita)"
+arch=('any')
+url="https://github.com/argus-tool/argus"
+license=('MIT')
+depends=(
+  'python>=3.9'
+  'gtk4'
+  'libadwaita'
+  'python-gobject'
+  'openssl'
+  'hicolor-icon-theme'
+)
+makedepends=('python-setuptools')
+source=("argus-${pkgver}.tar.gz")
+sha256sums=('SKIP')  # TODO(release): real sha256 of the tagged tarball
+
+package() {
+  cd "${srcdir}/argus-${pkgver}/linux"
+
+  # Pure-Python package — no build step, zero pip dependencies (ADR-0006).
+  python -m pip install \
+    --no-deps \
+    --no-build-isolation \
+    --root="${pkgdir}" \
+    --prefix=/usr \
+    .
+
+  # GUI launcher + desktop entry.
+  install -Dm755 /dev/stdin "${pkgdir}/usr/bin/argus" <<'EOF'
+#!/bin/sh
+exec /usr/bin/python3 -m argus_linux.ui "$@"
+EOF
+
+  install -Dm644 packaging/debian/argus.desktop \
+    "${pkgdir}/usr/share/applications/argus.desktop"
+
+  # Headless Host Mode (sync-v1) as a systemd user service.
+  install -Dm644 packaging/debian/argus.service \
+    "${pkgdir}/usr/lib/systemd/user/argus.service"
+
+  install -Dm644 -t "${pkgdir}/usr/share/licenses/${pkgname}" ../LICENSE 2>/dev/null || true
+}

@@ -4,14 +4,18 @@ import Charts
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 
-/// The 1200×800 main dashboard window: live overview charts, hardware breakdown,
-/// port monitor, and Tier 1 Host Mode QR pairing.
+/// The 1200×800 main dashboard window styled for macOS Tahoe (Liquid Glass chrome,
+/// clean content cards) with live + SQLite history charts, Homebrew updates,
+/// CSV/JSON export, Tier 1 Host Mode QR pairing, and Settings.
 struct DashboardView: View {
     enum Section: String, CaseIterable, Identifiable {
         case overview = "Overview"
         case hardware = "Hardware"
         case ports = "Ports"
+        case updates = "Updates"
+        case fleet = "Fleet"
         case remote = "Remote / Host"
+        case settings = "Settings"
 
         var id: String { rawValue }
         var symbol: String {
@@ -19,7 +23,10 @@ struct DashboardView: View {
             case .overview: "chart.xyaxis.line"
             case .hardware: "cpu"
             case .ports: "network.badge.shield.half.filled"
+            case .updates: "arrow.triangle.2.circlepath"
+            case .fleet: "server.rack"
             case .remote: "iphone.radiowaves.left.and.right"
+            case .settings: "gearshape"
             }
         }
     }
@@ -28,29 +35,71 @@ struct DashboardView: View {
     @State private var selection: Section = .overview
     @State private var portQuery: String = ""
     @State private var copiedJSON: Bool = false
+    @State private var copiedUpgradeCmd: Bool = false
 
     var body: some View {
         NavigationSplitView {
             List(Section.allCases, selection: $selection) { section in
-                Label(section.rawValue, systemImage: section.symbol)
-                    .tag(section)
+                HStack {
+                    Label(section.rawValue, systemImage: section.symbol)
+                    if section == .updates && !runtime.outdatedPackages.isEmpty {
+                        Spacer()
+                        Text("\(runtime.outdatedPackages.count)")
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(.orange.opacity(0.22), in: Capsule())
+                    }
+                }
+                .tag(section)
             }
-            .navigationSplitViewColumnWidth(min: 180, ideal: 210)
+            .navigationSplitViewColumnWidth(min: 190, ideal: 220)
             .navigationTitle("Argus")
         } detail: {
-            Group {
-                switch selection {
-                case .overview:
-                    overviewContent
-                case .hardware:
-                    hardwareContent
-                case .ports:
-                    portsContent
-                case .remote:
-                    remoteContent
+            ZStack {
+                ArgusMacAmbientBackground()
+
+                Group {
+                    switch selection {
+                    case .overview:
+                        overviewContent
+                    case .hardware:
+                        hardwareContent
+                    case .ports:
+                        portsContent
+                    case .updates:
+                        updatesContent
+                    case .fleet:
+                        FleetDashboardView()
+                    case .remote:
+                        remoteContent
+                    case .settings:
+                        SettingsContentView(runtime: runtime)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .automatic) {
+                Menu {
+                    Button("Export Raw CSV (1h)") {
+                        runtime.exportMetrics(tier: .raw, format: .csv, window: .oneHour)
+                    }
+                    Button("Export Raw JSON (1h)") {
+                        runtime.exportMetrics(tier: .raw, format: .json, window: .oneHour)
+                    }
+                    Divider()
+                    Button("Export 24h CSV") {
+                        runtime.exportMetrics(tier: .oneMinute, format: .csv, window: .twentyFourHours)
+                    }
+                    Button("Export 24h JSON (export-v1)") {
+                        runtime.exportMetrics(tier: .oneMinute, format: .json, window: .twentyFourHours)
+                    }
+                } label: {
+                    Label("Export", systemImage: "square.and.arrow.up")
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .alert(
             "Stop System Process?",
@@ -71,17 +120,59 @@ struct DashboardView: View {
         }
     }
 
+    // MARK: - Overview
+
     private var overviewContent: some View {
-        let series = Array(runtime.history.suffix(120))
-        return ScrollView {
+        ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                HStack(spacing: 12) {
+                    ArgusGlassContainer(spacing: 6) {
+                        HStack(spacing: 4) {
+                            ForEach(AppRuntime.RangeOption.allCases) { option in
+                                Button(option.rawValue) {
+                                    runtime.selectRange(option)
+                                }
+                                .buttonStyle(.plain)
+                                .font(.caption.weight(runtime.selectedRange == option ? .semibold : .medium))
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .argusGlassSurface(
+                                    in: Capsule(),
+                                    tint: runtime.selectedRange == option ? ArgusPalette.cpu : nil,
+                                    interactive: true
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer()
+
+                    if runtime.isHostModeEnabled {
+                        Label(
+                            runtime.connectedViewers > 0 ? "\(runtime.connectedViewers) viewer live" : "Host ready",
+                            systemImage: "dot.radiowaves.left.and.right"
+                        )
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.green)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .argusGlassSurface(in: Capsule(), tint: .green)
+                    }
+                }
+
+                if let msg = runtime.lastActionMessage {
+                    Text(msg)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
                 HStack(spacing: 14) {
                     SummaryTile(
                         title: "CPU Usage",
                         value: runtime.latestSnapshot.map { String(format: "%.1f%%", $0.cpu.usagePercent) } ?? "—",
                         detail: "System total",
                         symbol: "cpu",
-                        tint: .blue
+                        tint: ArgusPalette.cpu
                     )
                     SummaryTile(
                         title: "Memory",
@@ -90,83 +181,163 @@ struct DashboardView: View {
                             "of \(TelemetryFormat.gigabytes($0.memory.totalBytes)) · \($0.memory.pressure.rawValue)"
                         } ?? "Waiting for sample",
                         symbol: "memorychip",
-                        tint: runtime.latestSnapshot?.memory.pressure == .critical ? .red : (runtime.latestSnapshot?.memory.pressure == .warning ? .orange : .green)
+                        tint: ArgusPalette.memoryPressure(runtime.latestSnapshot?.memory.pressure)
                     )
                     SummaryTile(
                         title: "Network",
                         value: runtime.latestSnapshot.map { "↓ \(TelemetryFormat.bytesPerSecond($0.network.bytesPerSecondIn))" } ?? "—",
                         detail: runtime.latestSnapshot.map { "↑ \(TelemetryFormat.bytesPerSecond($0.network.bytesPerSecondOut))" } ?? "—",
                         symbol: "arrow.up.arrow.down",
-                        tint: .teal
+                        tint: ArgusPalette.netDownload
                     )
                     SummaryTile(
                         title: "Listening Ports",
                         value: "\(runtime.ports.count)",
-                        detail: runtime.isHostModeEnabled ? "Host Mode active (\(runtime.connectedViewers) viewer)" : "Host Mode off",
+                        detail: runtime.isHostModeEnabled ? "Host Mode active" : "Host Mode off",
                         symbol: "dot.radiowaves.left.and.right",
                         tint: runtime.isHostModeEnabled ? .green : .secondary
                     )
                 }
 
-                ChartCard(title: "CPU & Memory Utilization (%)") {
-                    Chart {
-                        ForEach(Array(series.enumerated()), id: \.offset) { idx, snap in
-                            LineMark(
-                                x: .value("Time", idx),
-                                y: .value("CPU %", snap.cpu.usagePercent),
-                                series: .value("Metric", "CPU")
-                            )
-                            .foregroundStyle(.blue)
-                            .lineStyle(StrokeStyle(lineWidth: 2))
-
-                            LineMark(
-                                x: .value("Time", idx),
-                                y: .value("Memory %", TelemetryFormat.memoryPercent(snap.memory)),
-                                series: .value("Metric", "Memory")
-                            )
-                            .foregroundStyle(.orange)
-                            .lineStyle(StrokeStyle(lineWidth: 2))
-                        }
-                    }
-                    .chartYScale(domain: 0...100)
-                    .chartXAxis(.hidden)
-                    .chartLegend(position: .top)
-                    .frame(height: 220)
-                }
-
-                ChartCard(title: "Network Throughput (bytes/sec)") {
-                    Chart {
-                        ForEach(Array(series.enumerated()), id: \.offset) { idx, snap in
-                            AreaMark(
-                                x: .value("Time", idx),
-                                y: .value("Download", snap.network.bytesPerSecondIn),
-                                series: .value("Direction", "Download")
-                            )
-                            .foregroundStyle(.teal.opacity(0.2))
-                            LineMark(
-                                x: .value("Time", idx),
-                                y: .value("Download", snap.network.bytesPerSecondIn),
-                                series: .value("Direction", "Download")
-                            )
-                            .foregroundStyle(.teal)
-
-                            LineMark(
-                                x: .value("Time", idx),
-                                y: .value("Upload", snap.network.bytesPerSecondOut),
-                                series: .value("Direction", "Upload")
-                            )
-                            .foregroundStyle(.purple)
-                        }
-                    }
-                    .chartXAxis(.hidden)
-                    .chartLegend(position: .top)
-                    .frame(height: 180)
+                if runtime.selectedRange == .live {
+                    liveCharts
+                } else {
+                    historicalCharts
                 }
             }
             .padding(24)
         }
+        .argusSoftScrollEdge()
         .navigationTitle("Overview")
     }
+
+    @ViewBuilder
+    private var liveCharts: some View {
+        let series = Array(runtime.history.suffix(120))
+        ChartCard(title: "CPU & Memory Utilization (%) — Live") {
+            Chart {
+                ForEach(Array(series.enumerated()), id: \.offset) { idx, snap in
+                    LineMark(
+                        x: .value("Time", idx),
+                        y: .value("CPU %", snap.cpu.usagePercent),
+                        series: .value("Metric", "CPU")
+                    )
+                    .foregroundStyle(ArgusPalette.cpu)
+                    .lineStyle(StrokeStyle(lineWidth: 2))
+
+                    LineMark(
+                        x: .value("Time", idx),
+                        y: .value("Memory %", TelemetryFormat.memoryPercent(snap.memory)),
+                        series: .value("Metric", "Memory")
+                    )
+                    .foregroundStyle(ArgusPalette.memoryWarning)
+                    .lineStyle(StrokeStyle(lineWidth: 2))
+                }
+            }
+            .chartYScale(domain: 0...100)
+            .chartXAxis(.hidden)
+            .chartLegend(position: .top)
+            .frame(height: 220)
+        }
+
+        ChartCard(title: "Network Throughput (bytes/sec) — Live") {
+            Chart {
+                ForEach(Array(series.enumerated()), id: \.offset) { idx, snap in
+                    AreaMark(
+                        x: .value("Time", idx),
+                        y: .value("Download", snap.network.bytesPerSecondIn),
+                        series: .value("Direction", "Download")
+                    )
+                    .foregroundStyle(ArgusPalette.netDownload.opacity(0.18))
+                    LineMark(
+                        x: .value("Time", idx),
+                        y: .value("Download", snap.network.bytesPerSecondIn),
+                        series: .value("Direction", "Download")
+                    )
+                    .foregroundStyle(ArgusPalette.netDownload)
+
+                    LineMark(
+                        x: .value("Time", idx),
+                        y: .value("Upload", snap.network.bytesPerSecondOut),
+                        series: .value("Direction", "Upload")
+                    )
+                    .foregroundStyle(ArgusPalette.netUpload)
+                }
+            }
+            .chartXAxis(.hidden)
+            .chartLegend(position: .top)
+            .frame(height: 180)
+        }
+    }
+
+    @ViewBuilder
+    private var historicalCharts: some View {
+        if runtime.historyPoints.isEmpty {
+            ArgusContentCard(padding: 36) {
+                ContentUnavailableView(
+                    "Collecting History",
+                    systemImage: "clock.arrow.circlepath",
+                    description: Text("No stored SQLite samples for \(runtime.selectedRange.rawValue) yet. Samples flush automatically every 10 seconds.")
+                )
+            }
+        } else {
+            ChartCard(title: "CPU & Memory Utilization (%) — \(runtime.selectedRange.rawValue)") {
+                Chart(runtime.historyPoints) { point in
+                    let memPct = point.memoryTotalBytes > 0
+                        ? Double(point.memoryUsedAvg) / Double(point.memoryTotalBytes) * 100.0
+                        : 0
+                    LineMark(
+                        x: .value("Time", point.timestamp),
+                        y: .value("CPU Avg %", point.cpuAvg),
+                        series: .value("Metric", "CPU Avg")
+                    )
+                    .foregroundStyle(ArgusPalette.cpu)
+                    .lineStyle(StrokeStyle(lineWidth: 2))
+
+                    LineMark(
+                        x: .value("Time", point.timestamp),
+                        y: .value("CPU Max %", point.cpuMax),
+                        series: .value("Metric", "CPU Max")
+                    )
+                    .foregroundStyle(ArgusPalette.cpu.opacity(0.45))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+
+                    LineMark(
+                        x: .value("Time", point.timestamp),
+                        y: .value("Memory Avg %", memPct),
+                        series: .value("Metric", "Memory Avg")
+                    )
+                    .foregroundStyle(ArgusPalette.memoryWarning)
+                    .lineStyle(StrokeStyle(lineWidth: 2))
+                }
+                .chartYScale(domain: 0...100)
+                .chartLegend(position: .top)
+                .frame(height: 220)
+            }
+
+            ChartCard(title: "Network Throughput (bytes/sec) — \(runtime.selectedRange.rawValue)") {
+                Chart(runtime.historyPoints) { point in
+                    LineMark(
+                        x: .value("Time", point.timestamp),
+                        y: .value("Download", point.netInAvg),
+                        series: .value("Direction", "Download")
+                    )
+                    .foregroundStyle(ArgusPalette.netDownload)
+
+                    LineMark(
+                        x: .value("Time", point.timestamp),
+                        y: .value("Upload", point.netOutAvg),
+                        series: .value("Direction", "Upload")
+                    )
+                    .foregroundStyle(ArgusPalette.netUpload)
+                }
+                .chartLegend(position: .top)
+                .frame(height: 180)
+            }
+        }
+    }
+
+    // MARK: - Hardware
 
     private var hardwareContent: some View {
         ScrollView {
@@ -177,48 +348,51 @@ struct DashboardView: View {
                     value: snap.map { String(format: "%.1f%%", $0.cpu.usagePercent) } ?? "—",
                     detail: "Mach HOST_CPU_LOAD_INFO",
                     symbol: "cpu",
-                    tint: .blue
+                    tint: ArgusPalette.cpu
                 )
                 SummaryTile(
                     title: "Memory",
                     value: snap.map { "\(TelemetryFormat.gigabytes($0.memory.usedBytes)) / \(TelemetryFormat.gigabytes($0.memory.totalBytes))" } ?? "—",
                     detail: "Pressure: \(snap?.memory.pressure.rawValue ?? "—")",
                     symbol: "memorychip",
-                    tint: .orange
+                    tint: ArgusPalette.memoryPressure(snap?.memory.pressure)
                 )
                 SummaryTile(
                     title: "GPU",
                     value: snap?.gpu.map { String(format: "%.1f%%", $0.usagePercent) } ?? "Unavailable",
                     detail: "User-space IOAccelerator",
                     symbol: "display",
-                    tint: .indigo
+                    tint: ArgusPalette.gpu
                 )
                 SummaryTile(
                     title: "NPU (ANE)",
                     value: snap?.npu.map { String(format: "%.1f%%", $0.usagePercent) } ?? "Unavailable",
-                    detail: "Planned via helper/IOReport (Phase 2)",
+                    detail: "Planned via helper/IOReport",
                     symbol: "brain",
-                    tint: .purple
+                    tint: ArgusPalette.npu
                 )
                 SummaryTile(
                     title: "Thermal",
                     value: snap?.thermal.map { String(format: "%.1f °C", $0.celsius) } ?? "Unavailable",
                     detail: snap?.thermal?.sensor ?? "IOHIDEventSystem",
                     symbol: "thermometer.medium",
-                    tint: .red
+                    tint: ArgusPalette.thermal
                 )
                 SummaryTile(
                     title: "Display Brightness",
                     value: snap?.brightness.map { String(format: "%.0f%%", $0.level * 100) } ?? "Unavailable",
                     detail: "Primary display",
                     symbol: "sun.max",
-                    tint: .yellow
+                    tint: ArgusPalette.brightness
                 )
             }
             .padding(24)
         }
+        .argusSoftScrollEdge()
         .navigationTitle("Hardware")
     }
+
+    // MARK: - Ports
 
     private var filteredPorts: [PortEntry] {
         let query = portQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -274,132 +448,326 @@ struct DashboardView: View {
                 }
                 .padding(.vertical, 2)
             }
+            .scrollContentBackground(.hidden)
             .searchable(text: $portQuery, prompt: "Filter by port, process, or project")
         }
         .navigationTitle("Ports")
     }
 
-    private var remoteContent: some View {
+    // MARK: - Updates (Homebrew)
+
+    private var updatesContent: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 12) {
-                    Toggle("Enable Host Mode (Tier 1 LAN & Tailscale)", isOn: Binding(
-                        get: { runtime.isHostModeEnabled },
-                        set: { runtime.setHostMode(enabled: $0) }
-                    ))
-                    .font(.headline)
-
-                    Toggle("Allow paired viewers to stop dev servers (RW)", isOn: Binding(
-                        get: { runtime.allowRemoteStop },
-                        set: { runtime.setAllowRemoteStop($0) }
-                    ))
-                    .disabled(!runtime.isHostModeEnabled)
-
-                    Text("Tailscale / WireGuard works transparently over the same TLS WebSocket (no Tailscale SDK required). When active, Argus advertises via Bonjour (`_argus._tcp`) and includes any detected Tailscale `100.64.0.0/10` IP in the QR code.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    if let error = runtime.hostError {
-                        Label(error, systemImage: "exclamationmark.triangle")
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
-                }
-                .padding(18)
-                .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
-
-                if runtime.isHostModeEnabled, let payload = runtime.pairingPayload {
-                    HStack(alignment: .top, spacing: 24) {
-                        VStack(spacing: 10) {
-                            if let json = runtime.pairingJSON, let qr = QRCodeRenderer.image(from: json) {
-                                Image(nsImage: qr)
-                                    .interpolation(.none)
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(width: 220, height: 220)
-                                    .padding(12)
-                                    .background(.white, in: RoundedRectangle(cornerRadius: 12))
-                            }
-                            Text("Scan with Argus iOS Companion")
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Homebrew Outdated Packages")
+                            .font(.headline)
+                        if let checked = runtime.lastUpdatesCheck {
+                            Text("Last checked \(checked.formatted(date: .omitted, time: .shortened))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("Runs `brew outdated --json=v2` locally with auto-update disabled.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
+                    }
 
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                Label(
-                                    runtime.connectedViewers > 0 ? "\(runtime.connectedViewers) viewer(s) connected" : "Waiting for viewer…",
-                                    systemImage: runtime.connectedViewers > 0 ? "checkmark.circle.fill" : "antenna.radiowaves.left.and.right"
-                                )
-                                .font(.headline)
-                                .foregroundStyle(runtime.connectedViewers > 0 ? .green : .primary)
-                                Spacer()
-                                Button("Refresh IPs") {
-                                    runtime.refreshPairingAddresses()
-                                }
-                                .controlSize(.small)
-                            }
+                    Spacer()
 
-                            LabeledContent("Port", value: "\(payload.port)")
-                                .font(.callout.monospacedDigit())
-                            LabeledContent("Permission", value: payload.perm == .rw ? "Read / Write (Stop allowed)" : "Read-Only")
-                                .font(.callout)
-
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Candidate Hosts")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                ForEach(payload.hosts, id: \.self) { host in
-                                    HStack(spacing: 6) {
-                                        Text(host)
-                                            .font(.callout.monospaced())
-                                        Text(NetworkAddressDetector.isTailscaleIPv4(host) ? "Tailscale" : "LAN")
-                                            .font(.caption2.weight(.semibold))
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(
-                                                (NetworkAddressDetector.isTailscaleIPv4(host) ? Color.purple : Color.blue).opacity(0.16),
-                                                in: Capsule()
-                                            )
+                    ArgusGlassContainer(spacing: 8) {
+                        HStack(spacing: 8) {
+                            if !runtime.outdatedPackages.isEmpty {
+                                Button {
+                                    let names = runtime.outdatedPackages.map(\.name).joined(separator: " ")
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString("brew upgrade \(names)", forType: .string)
+                                    copiedUpgradeCmd = true
+                                    Task {
+                                        try? await Task.sleep(for: .seconds(2))
+                                        copiedUpgradeCmd = false
                                     }
+                                } label: {
+                                    Label(copiedUpgradeCmd ? "Copied" : "Copy Upgrade Cmd", systemImage: copiedUpgradeCmd ? "checkmark" : "doc.on.doc")
                                 }
-                            }
-
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("TLS Fingerprint (SHA-256)")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                Text(payload.fp)
-                                    .font(.caption2.monospaced())
-                                    .textSelection(.enabled)
-                                    .lineLimit(2)
+                                .argusGlassButtonStyle(prominent: false)
                             }
 
                             Button {
-                                if let json = runtime.pairingJSON {
-                                    NSPasteboard.general.clearContents()
-                                    NSPasteboard.general.setString(json, forType: .string)
-                                    copiedJSON = true
-                                    Task {
-                                        try? await Task.sleep(for: .seconds(2))
-                                        copiedJSON = false
-                                    }
-                                }
+                                runtime.refreshOutdatedPackages()
                             } label: {
-                                Label(copiedJSON ? "Copied Pairing JSON" : "Copy Pairing JSON", systemImage: copiedJSON ? "checkmark" : "doc.on.doc")
+                                if runtime.isCheckingUpdates {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Label("Check Updates", systemImage: "arrow.clockwise")
+                                }
                             }
-                            .buttonStyle(.borderedProminent)
-                            .padding(.top, 4)
+                            .argusGlassButtonStyle(prominent: true)
+                            .disabled(runtime.isCheckingUpdates)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(18)
-                    .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
+                }
+
+                if let error = runtime.updatesError {
+                    ArgusContentCard {
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.orange)
+                            .font(.callout)
+                    }
+                }
+
+                if runtime.outdatedPackages.isEmpty && !runtime.isCheckingUpdates {
+                    ArgusContentCard(padding: 36) {
+                        ContentUnavailableView(
+                            runtime.lastUpdatesCheck == nil ? "Not Checked Yet" : "All Up to Date",
+                            systemImage: runtime.lastUpdatesCheck == nil ? "shippingbox" : "checkmark.circle",
+                            description: Text(
+                                runtime.lastUpdatesCheck == nil
+                                    ? "Click Check Updates to scan your local Homebrew installation."
+                                    : "No outdated formulae or casks found."
+                            )
+                        )
+                    }
+                } else {
+                    LazyVStack(spacing: 8) {
+                        ForEach(runtime.outdatedPackages) { pkg in
+                            ArgusContentCard(padding: 12) {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 6) {
+                                            Text(pkg.name)
+                                                .font(.body.weight(.semibold))
+                                            Text(pkg.isCask ? "CASK" : "FORMULA")
+                                                .font(.caption2.weight(.semibold))
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 1)
+                                                .background((pkg.isCask ? Color.purple : Color.blue).opacity(0.16), in: Capsule())
+                                        }
+                                        Text("\(pkg.installedVersion)  →  \(pkg.currentVersion)")
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                }
+                            }
+                        }
+                    }
                 }
             }
             .padding(24)
         }
+        .argusSoftScrollEdge()
+        .navigationTitle("Updates")
+    }
+
+    // MARK: - Remote / Host Mode
+
+    private var remoteContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                ArgusContentCard(padding: 18) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Toggle("Enable Host Mode (Tier 1 LAN & Tailscale)", isOn: Binding(
+                            get: { runtime.isHostModeEnabled },
+                            set: { runtime.setHostMode(enabled: $0) }
+                        ))
+                        .font(.headline)
+
+                        Toggle("Allow paired viewers to stop dev servers (RW)", isOn: Binding(
+                            get: { runtime.allowRemoteStop },
+                            set: { runtime.setAllowRemoteStop($0) }
+                        ))
+                        .disabled(!runtime.isHostModeEnabled)
+
+                        Text("Tailscale / WireGuard works transparently over the same TLS WebSocket (no Tailscale SDK required). Bearer tokens persist across restarts until you rotate them.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
+                        if let error = runtime.hostError {
+                            Label(error, systemImage: "exclamationmark.triangle")
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                        }
+                    }
+                }
+
+                if runtime.isHostModeEnabled, let payload = runtime.pairingPayload {
+                    ArgusContentCard(padding: 18) {
+                        HStack(alignment: .top, spacing: 24) {
+                            VStack(spacing: 10) {
+                                if let json = runtime.pairingJSON, let qr = QRCodeRenderer.image(from: json) {
+                                    Image(nsImage: qr)
+                                        .interpolation(.none)
+                                        .resizable()
+                                        .scaledToFit()
+                                        .frame(width: 220, height: 220)
+                                        .padding(12)
+                                        .background(.white, in: RoundedRectangle(cornerRadius: 12))
+                                }
+                                Text("Scan with Argus iOS Companion")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack {
+                                    Label(
+                                        runtime.connectedViewers > 0 ? "\(runtime.connectedViewers) viewer(s) connected" : "Waiting for viewer…",
+                                        systemImage: runtime.connectedViewers > 0 ? "checkmark.circle.fill" : "antenna.radiowaves.left.and.right"
+                                    )
+                                    .font(.headline)
+                                    .foregroundStyle(runtime.connectedViewers > 0 ? .green : .primary)
+                                    Spacer()
+                                    Button("Refresh IPs") {
+                                        runtime.refreshPairingAddresses()
+                                    }
+                                    .controlSize(.small)
+                                }
+
+                                LabeledContent("Port", value: "\(payload.port)")
+                                    .font(.callout.monospacedDigit())
+                                LabeledContent("Permission", value: payload.perm == .rw ? "Read / Write (Stop allowed)" : "Read-Only")
+                                    .font(.callout)
+
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Candidate Hosts")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                    ForEach(payload.hosts, id: \.self) { host in
+                                        let isTS = NetworkAddressDetector.isTailscaleIPv4(host)
+                                        HStack(spacing: 6) {
+                                            Text(host)
+                                                .font(.callout.monospaced())
+                                            Text(isTS ? "Tailscale" : "LAN")
+                                                .font(.caption2.weight(.semibold))
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background((isTS ? ArgusPalette.routeTailscale : ArgusPalette.routeLAN).opacity(0.16), in: Capsule())
+                                        }
+                                    }
+                                }
+
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("TLS Fingerprint (SHA-256)")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                    Text(payload.fp)
+                                        .font(.caption2.monospaced())
+                                        .textSelection(.enabled)
+                                        .lineLimit(2)
+                                }
+
+                                ArgusGlassContainer(spacing: 8) {
+                                    HStack(spacing: 8) {
+                                        Button {
+                                            if let json = runtime.pairingJSON {
+                                                NSPasteboard.general.clearContents()
+                                                NSPasteboard.general.setString(json, forType: .string)
+                                                copiedJSON = true
+                                                Task {
+                                                    try? await Task.sleep(for: .seconds(2))
+                                                    copiedJSON = false
+                                                }
+                                            }
+                                        } label: {
+                                            Label(copiedJSON ? "Copied Pairing JSON" : "Copy Pairing JSON", systemImage: copiedJSON ? "checkmark" : "doc.on.doc")
+                                        }
+                                        .argusGlassButtonStyle(prominent: true)
+
+                                        Button("Rotate Token", role: .destructive) {
+                                            runtime.rotatePairingToken()
+                                        }
+                                        .argusGlassButtonStyle(prominent: false)
+                                    }
+                                }
+                                .padding(.top, 4)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+            }
+            .padding(24)
+        }
+        .argusSoftScrollEdge()
         .navigationTitle("Remote / Host Mode")
+    }
+}
+
+/// Shared settings content used by both the Dashboard "Settings" section and the macOS `Settings` scene (`⌘,`).
+struct SettingsContentView: View {
+    @Bindable var runtime: AppRuntime
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                ArgusContentCard(padding: 18) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("General")
+                            .font(.headline)
+                        Toggle("Launch Argus at Login", isOn: Binding(
+                            get: { runtime.launchAtLoginEnabled },
+                            set: { runtime.setLaunchAtLogin($0) }
+                        ))
+                        Text("Starts Argus quietly in the menu bar when you sign in.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                ArgusContentCard(padding: 18) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Privacy")
+                            .font(.headline)
+                        Toggle("Disable Anonymous Active-Device Ping", isOn: Binding(
+                            get: { runtime.analyticsOptOut },
+                            set: { runtime.setAnalyticsOptOut($0) }
+                        ))
+                        Text("When enabled (default), Argus sends at most once every 24h only `{ \"install_id\": \"<uuid-v4>\", \"platform\": \"macos\" }` — no hardware, IP, or telemetry data ever leaves your Mac.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                ArgusContentCard(padding: 18) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("Local SQLite Database")
+                                .font(.headline)
+                            Spacer()
+                            Button("Run Rollup & Prune") {
+                                Task { await runtime.runMaintenanceNow() }
+                            }
+                            .argusGlassButtonStyle(prominent: false)
+                            .controlSize(.small)
+                        }
+
+                        if let stats = runtime.storeStats {
+                            LabeledContent("Raw samples (24h)", value: "\(stats.rawCount)")
+                                .font(.callout.monospacedDigit())
+                            LabeledContent("1m rollups (30d)", value: "\(stats.rollup1mCount)")
+                                .font(.callout.monospacedDigit())
+                            LabeledContent("15m rollups (30d)", value: "\(stats.rollup15mCount)")
+                                .font(.callout.monospacedDigit())
+                            if let path = stats.databasePath {
+                                Text(path)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                            }
+                        } else {
+                            Text(runtime.storeError ?? "Initializing local SQLite store…")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .padding(24)
+        }
+        .argusSoftScrollEdge()
+        .navigationTitle("Settings")
     }
 }
 
@@ -411,25 +779,22 @@ private struct SummaryTile: View {
     let tint: Color
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
+        ArgusContentCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 6) {
                 Label(title, systemImage: symbol)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
-                Spacer()
+                Text(value)
+                    .font(.title2.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(tint == .secondary ? .primary : tint)
+                    .lineLimit(1)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-            Text(value)
-                .font(.title2.monospacedDigit().weight(.semibold))
-                .foregroundStyle(tint == .secondary ? .primary : tint)
-                .lineLimit(1)
-            Text(detail)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
@@ -438,13 +803,13 @@ private struct ChartCard<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.headline)
-            content
+        ArgusContentCard(padding: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(title)
+                    .font(.headline)
+                content
+            }
         }
-        .padding(16)
-        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
     }
 }
 

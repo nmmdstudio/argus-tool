@@ -4,18 +4,24 @@ import Charts
 import SwiftUI
 
 /// The 360×560 quick-glance popover anchored to the menu-bar icon.
+/// Functional chrome uses Liquid Glass (macOS 26+) / Material fallback;
+/// metric cards and port rows stay crisp and solid for legibility.
 struct QuickPopoverView: View {
     @Bindable var runtime: AppRuntime
     let openDashboard: () -> Void
 
     var body: some View {
-        VStack(spacing: 12) {
-            headerBar
-            metricsGrid
-            portsSection
-            footerBar
+        ZStack {
+            ArgusMacAmbientBackground()
+
+            VStack(spacing: 12) {
+                headerBar
+                metricsGrid
+                portsSection
+                footerBar
+            }
+            .padding(14)
         }
-        .padding(14)
         .frame(width: 360, height: 560)
         .alert(
             "Stop System Process?",
@@ -37,30 +43,46 @@ struct QuickPopoverView: View {
     }
 
     private var headerBar: some View {
-        HStack(spacing: 8) {
-            Label("Argus", systemImage: "gauge.with.dots.needle.67percent")
-                .font(.headline)
+        ArgusGlassContainer(spacing: 8) {
+            HStack(spacing: 8) {
+                Label("Argus", systemImage: "gauge.with.dots.needle.67percent")
+                    .font(.headline)
 
-            if runtime.isHostModeEnabled {
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(.green)
-                        .frame(width: 6, height: 6)
-                    Text(runtime.connectedViewers > 0 ? "Live · \(runtime.connectedViewers)" : "Host On")
-                        .font(.caption2.weight(.semibold))
+                if runtime.isHostModeEnabled {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(.green)
+                            .frame(width: 6, height: 6)
+                        Text(runtime.connectedViewers > 0 ? "Live · \(runtime.connectedViewers)" : "Host")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .argusGlassSurface(in: Capsule(), tint: .green)
                 }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(.green.opacity(0.14), in: Capsule())
-            }
 
-            Spacer()
+                if !runtime.outdatedPackages.isEmpty {
+                    Button {
+                        openDashboard()
+                    } label: {
+                        Label("\(runtime.outdatedPackages.count)", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .argusGlassSurface(in: Capsule(), tint: .orange, interactive: true)
+                    .help("\(runtime.outdatedPackages.count) outdated Homebrew package(s)")
+                }
 
-            Button("Dashboard") {
-                openDashboard()
+                Spacer()
+
+                Button("Dashboard") {
+                    openDashboard()
+                }
+                .argusGlassButtonStyle(prominent: true)
+                .controlSize(.small)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
         }
     }
 
@@ -72,7 +94,7 @@ struct QuickPopoverView: View {
                     title: "CPU",
                     value: runtime.latestSnapshot.map { String(format: "%.1f%%", $0.cpu.usagePercent) } ?? "—",
                     subtitle: "Total utilization",
-                    tint: .blue,
+                    tint: ArgusPalette.cpu,
                     series: recent.enumerated().map { (idx: $0.offset, value: $0.element.cpu.usagePercent) }
                 )
 
@@ -82,7 +104,7 @@ struct QuickPopoverView: View {
                     subtitle: runtime.latestSnapshot.map {
                         "\(TelemetryFormat.gigabytes($0.memory.usedBytes)) / \(TelemetryFormat.gigabytes($0.memory.totalBytes))"
                     } ?? "—",
-                    tint: pressureColor(runtime.latestSnapshot?.memory.pressure),
+                    tint: ArgusPalette.memoryPressure(runtime.latestSnapshot?.memory.pressure),
                     series: recent.enumerated().map { (idx: $0.offset, value: TelemetryFormat.memoryPercent($0.element.memory)) }
                 )
             }
@@ -92,14 +114,16 @@ struct QuickPopoverView: View {
                     title: "Network",
                     primary: runtime.latestSnapshot.map { "↓ \(TelemetryFormat.bytesPerSecond($0.network.bytesPerSecondIn))" } ?? "↓ —",
                     secondary: runtime.latestSnapshot.map { "↑ \(TelemetryFormat.bytesPerSecond($0.network.bytesPerSecondOut))" } ?? "↑ —",
-                    symbol: "network"
+                    symbol: "arrow.up.arrow.down",
+                    tint: ArgusPalette.netDownload
                 )
 
                 PopoverSimpleCard(
                     title: "Sensors",
                     primary: runtime.latestSnapshot?.thermal.map { String(format: "%.1f °C", $0.celsius) } ?? "Temp —",
                     secondary: gpuAndBrightnessLine,
-                    symbol: "thermometer.medium"
+                    symbol: "thermometer.medium",
+                    tint: ArgusPalette.thermal
                 )
             }
         }
@@ -144,70 +168,66 @@ struct QuickPopoverView: View {
                             .padding(.vertical, 24)
                     } else {
                         ForEach(runtime.ports.prefix(40)) { entry in
-                            HStack(spacing: 8) {
-                                Text(":\(entry.port)")
-                                    .font(.caption.monospacedDigit().weight(.semibold))
-                                    .frame(width: 56, alignment: .leading)
+                            ArgusContentCard(padding: 8) {
+                                HStack(spacing: 8) {
+                                    Text(":\(entry.port)")
+                                        .font(.caption.monospacedDigit().weight(.semibold))
+                                        .frame(width: 54, alignment: .leading)
 
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(entry.project ?? entry.processName)
-                                        .font(.caption.weight(.medium))
-                                        .lineLimit(1)
-                                    Text("\(entry.processName) · \(entry.transport.rawValue.uppercased()) · pid \(entry.pid)")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(entry.project ?? entry.processName)
+                                            .font(.caption.weight(.medium))
+                                            .lineLimit(1)
+                                        Text("\(entry.processName) · \(entry.transport.rawValue.uppercased()) · pid \(entry.pid)")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+
+                                    Spacer()
+
+                                    Button {
+                                        runtime.stopPort(entry)
+                                    } label: {
+                                        Image(systemName: "stop.circle.fill")
+                                            .foregroundStyle(.red.opacity(0.85))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("Send SIGTERM to \(entry.processName)")
                                 }
-
-                                Spacer()
-
-                                Button {
-                                    runtime.stopPort(entry)
-                                } label: {
-                                    Image(systemName: "stop.circle")
-                                        .foregroundStyle(.red.opacity(0.85))
-                                }
-                                .buttonStyle(.plain)
-                                .help("Send SIGTERM to \(entry.processName)")
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
                         }
                     }
                 }
             }
+            .argusSoftScrollEdge()
         }
         .frame(maxHeight: .infinity)
     }
 
     private var footerBar: some View {
-        HStack {
-            Toggle("Host Mode", isOn: Binding(
-                get: { runtime.isHostModeEnabled },
-                set: { runtime.setHostMode(enabled: $0) }
-            ))
-            .toggleStyle(.switch)
-            .controlSize(.mini)
-            .font(.caption)
+        ArgusGlassContainer(spacing: 8) {
+            HStack {
+                Toggle("Host Mode", isOn: Binding(
+                    get: { runtime.isHostModeEnabled },
+                    set: { runtime.setHostMode(enabled: $0) }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .font(.caption)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .argusGlassSurface(in: Capsule())
 
-            Spacer()
+                Spacer()
 
-            Button("Quit") {
-                runtime.shutdown()
-                NSApp.terminate(nil)
+                Button("Quit") {
+                    runtime.shutdown()
+                    NSApp.terminate(nil)
+                }
+                .argusGlassButtonStyle(prominent: false)
+                .controlSize(.small)
             }
-            .buttonStyle(.borderless)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        }
-    }
-
-    private func pressureColor(_ pressure: MemoryMetrics.Pressure?) -> Color {
-        switch pressure {
-        case .critical: .red
-        case .warning: .orange
-        default: .green
         }
     }
 }
@@ -220,40 +240,40 @@ private struct PopoverMetricCard: View {
     let series: [(idx: Int, value: Double)]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(title)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(value)
-                    .font(.title3.monospacedDigit().weight(.semibold))
-            }
-            Chart(series, id: \.idx) { point in
-                AreaMark(
-                    x: .value("T", point.idx),
-                    y: .value(title, point.value)
-                )
-                .foregroundStyle(tint.opacity(0.18))
-                LineMark(
-                    x: .value("T", point.idx),
-                    y: .value(title, point.value)
-                )
-                .foregroundStyle(tint)
-                .lineStyle(StrokeStyle(lineWidth: 1.5))
-            }
-            .chartYScale(domain: 0...100)
-            .chartXAxis(.hidden)
-            .chartYAxis(.hidden)
-            .frame(height: 36)
+        ArgusContentCard(padding: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(title)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(value)
+                        .font(.title3.monospacedDigit().weight(.semibold))
+                }
+                Chart(series, id: \.idx) { point in
+                    AreaMark(
+                        x: .value("T", point.idx),
+                        y: .value(title, point.value)
+                    )
+                    .foregroundStyle(tint.opacity(0.18))
+                    LineMark(
+                        x: .value("T", point.idx),
+                        y: .value(title, point.value)
+                    )
+                    .foregroundStyle(tint)
+                    .lineStyle(StrokeStyle(lineWidth: 1.5))
+                }
+                .chartYScale(domain: 0...100)
+                .chartXAxis(.hidden)
+                .chartYAxis(.hidden)
+                .frame(height: 36)
 
-            Text(subtitle)
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+                Text(subtitle)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
         }
-        .padding(10)
-        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -262,22 +282,23 @@ private struct PopoverSimpleCard: View {
     let primary: String
     let secondary: String
     let symbol: String
+    let tint: Color
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label(title, systemImage: symbol)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-            Text(primary)
-                .font(.callout.monospacedDigit().weight(.semibold))
-                .lineLimit(1)
-            Text(secondary)
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+        ArgusContentCard(padding: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Label(title, systemImage: symbol)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(tint)
+                Text(primary)
+                    .font(.callout.monospacedDigit().weight(.semibold))
+                    .lineLimit(1)
+                Text(secondary)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
     }
 }

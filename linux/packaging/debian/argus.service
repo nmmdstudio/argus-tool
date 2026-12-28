@@ -1,0 +1,21 @@
+# Argus — headless Host Mode (sync-v1) as a systemd *user* service.
+# Argus is per-user (own-process ports only, ARCHITECTURE.md §7), so this is
+# a user unit, not a root daemon:
+#   systemctl --user enable --now argus.service
+
+[Unit]
+Description=Argus Host Mode (sync-v1 telemetry server)
+Documentation=https://github.com/argus-tool/argus
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/argus-probe --serve
+Restart=on-failure
+RestartSec=5
+# Reads /proc + /sys only; secrets live under ~/.local/state/argus (0600).
+# TODO(hardening): add ProtectSystem=strict / PrivateTmp once validated.
+
+[Install]
+WantedBy=default.target

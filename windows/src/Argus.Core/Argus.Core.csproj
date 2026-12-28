@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Argus.Core — shared-contracts library for the Windows build (ADR-0005).
+    Mirrors macOS ArgusCore against the same sources of truth:
+      shared/schema/v1.sql, shared/specs/{export-v1,sync-protocol-v1,analytics-ping-v1}.md
+    Windows-only APIs (P/Invoke, WMI, named pipes) are runtime-guarded so the
+    library and its tests still load on any OS; collectors degrade to null.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <RootNamespace>Argus.Core</RootNamespace>
+    <Description>Argus telemetry contracts: models, SQLite WAL store, export-v1, sync-v1, collectors, dev tools, analytics ping.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.0" />
+    <PackageReference Include="System.Management" Version="9.0.0" />
+  </ItemGroup>
+
+</Project>

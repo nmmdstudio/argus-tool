@@ -1,0 +1,18 @@
+# Argus Tier 2 WebRTC signaling worker — shared/specs/sync-protocol-v1.md §1.
+name = "argus-webrtc-signaling"
+main = "src/index.mjs"
+compatibility_date = "2025-12-01"
+
+# Keep off: request logs can capture headers/IPs, which the privacy spec forbids.
+[observability]
+enabled = false
+
+# Durable Object rooms. Room state is ephemeral and in-memory only —
+# the room class never calls state.storage (no SDP/ICE/telemetry persisted).
+[[durable_objects.bindings]]
+name = "SIGNALING_ROOM"
+class_name = "SignalingRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SignalingRoom"]

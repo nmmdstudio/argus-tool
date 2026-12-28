@@ -28,6 +28,7 @@ public enum SyncClientError: Error, Sendable {
 /// and ordered candidate-host failover (e.g. LAN IP → Tailscale IP).
 public actor SyncClient {
     private var activeConnection: NWConnection?
+    private var activeConnectionID: UUID?
     private var streamTask: Task<Void, Never>?
     private let networkQueue = DispatchQueue(label: "argus.sync.client")
 
@@ -42,6 +43,8 @@ public actor SyncClient {
         perHostTimeout: Duration = .seconds(3)
     ) -> AsyncStream<SyncEvent> {
         disconnect()
+        let connectionID = UUID()
+        activeConnectionID = connectionID
 
         return AsyncStream { continuation in
             let task = Task { [weak self] in
@@ -50,6 +53,7 @@ public actor SyncClient {
                     return
                 }
                 await self.runConnectionSequence(
+                    connectionID: connectionID,
                     hosts: hosts,
                     port: port,
                     fingerprint: fingerprint,
@@ -62,7 +66,7 @@ public actor SyncClient {
             continuation.onTermination = { [weak self] _ in
                 task.cancel()
                 guard let self else { return }
-                Task { await self.disconnect() }
+                Task { await self.disconnectIfCurrent(connectionID) }
             }
         }
     }
@@ -75,10 +79,16 @@ public actor SyncClient {
     }
 
     public func disconnect() {
+        activeConnectionID = nil
         streamTask?.cancel()
         streamTask = nil
         activeConnection?.cancel()
         activeConnection = nil
+    }
+
+    private func disconnectIfCurrent(_ id: UUID) {
+        guard activeConnectionID == id else { return }
+        disconnect()
     }
 
     private func setStreamTask(_ task: Task<Void, Never>) {
@@ -86,6 +96,7 @@ public actor SyncClient {
     }
 
     private func runConnectionSequence(
+        connectionID: UUID,
         hosts: [String],
         port: UInt16,
         fingerprint: String,

@@ -84,14 +84,13 @@ struct PairHostSheet: View {
     // MARK: - Scan
 
     private var scanPane: some View {
-        VStack(spacing: 12) {
-            QRScannerPane(onCode: pairFromCode) {
-                mode = .manual
-            }
-            if let errorMessage {
-                errorLabel(errorMessage)
-            }
-        }
+        // Scan errors are shown inside the scanner's own floating status pill.
+        QRScannerPane(
+            status: errorMessage,
+            onCode: pairFromCode,
+            onUseManualEntry: { mode = .manual },
+            onCancel: { dismiss() }
+        )
         .padding([.horizontal, .bottom])
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -170,13 +169,13 @@ struct PairHostSheet: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .argusContentCard(cornerRadius: 14)
     }
 
     private func errorLabel(_ message: String) -> some View {
         Label(message, systemImage: "exclamationmark.triangle.fill")
             .font(.footnote)
-            .foregroundStyle(.red)
+            .foregroundStyle(ArgusTheme.destructive)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
