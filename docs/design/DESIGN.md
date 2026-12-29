@@ -10,6 +10,11 @@ is the **information design** (what is shown, in what order, with which semantic
 platform layer is the **material and chrome** (Liquid Glass, Mica, Material 3 Expressive,
 libadwaita, Kirigami). Nothing in this document asks one platform to imitate another.
 
+> **v2 (2026-12-29):** Tokens, components and colour now live in [`SYSTEM.md`](./SYSTEM.md) and
+> taste rules in [`TASTE.md`](./TASTE.md). Where §1.3 below conflicts (per-metric teal/indigo/purple
+> colours), `SYSTEM.md` wins: series are distinguished by line style and text tags, not hue.
+> This file remains the authority for per-platform material and API rules.
+
 Sections 2 to 5 each end with a "must not" list. Those are review blockers, not suggestions.
 
 ---

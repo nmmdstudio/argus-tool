@@ -176,9 +176,59 @@ Goal: ship a working solo prototype quickly with **pure-native Swift**, sharing 
 
 ---
 
+### Phase 6 — Developer Workstation & Local AI (all desktop platforms, viewers read-only first)
+
+Principle: **useful every day, never sticky.** Argus earns its place by answering questions
+developers already have, then getting out of the way.
+
+#### Milestone 8: UI v2 "Instrument" (prerequisite)
+- Implement `docs/design/SYSTEM.md` tokens as one theme file per platform; migrate views; remove per-metric hues.
+- Add command palette (`⌘K` / `Ctrl K`), Calm/Dense density setting, new sidebar grouping (Machine · AI · Fleet · Me).
+- **Exit:** every platform passes the `TASTE.md` checklist with light/dark screenshots in CI artifacts.
+
+#### Milestone 9: Local AI Station & Usage
+- `localai` module: engines (Ollama, llama.cpp, LM Studio, MLX, vLLM), decode/prefill tok/s, TTFT, resident models + memory, context fill, prompt-cache hits, tokens per joule (where power is available), bottleneck line (paging / VRAM spill / thermal / CPU offload).
+- Fixed-prompt speed test with saved history per model × machine; load/unload; restart engine.
+- `usage` module: coding-agent tokens/cost by day & project, quota-window countdown, local-vs-cloud split and estimated savings.
+- **Exit:** tok/s within 5 % of engine-reported values; usage totals match `ccusage`-style parsers on fixtures.
+
+#### Milestone 10: Containers, VMs & Tailnet
+- `containers`, `vms`, `tailnet` modules (see `ARCHITECTURE.md` §10); Fleet shows Tailscale peers even without Argus installed (as "basic" devices: online, path, latency).
+- Actions: Copy SSH, Wake-on-LAN (allowlist), open Screen Sharing/RDP; container start/stop/logs.
+- **Exit:** works with Docker Desktop, OrbStack and Podman; tailnet of 40 peers renders in < 100 ms.
+
+#### Milestone 11: Workstation Health & Storage
+- Toolchain drift across paired machines, repos with unpushed/uncommitted work, dev cert & provisioning-profile expiry, backup age, build timings (opt-in shell hook), reclaimable caches with clean-to-Trash.
+- Port view gains project + git branch, port-conflict warning, kill process tree.
+- **Exit:** no new privileges required on macOS; idle overhead stays within Phase 2 budget (+≤0.3 % CPU).
+
+#### Milestone 12: Calm Retention
+Features that bring users back because they help, with explicit anti-patterns banned:
+
+| Do | Never |
+|--|--|
+| Opt-in **weekly digest** (Monday, one notification or none): build hours, tokens used, hottest machine, biggest cache growth | Streaks, XP, badges, leaderboards |
+| **Forecast alerts**: "disk full in ~9 days", "cert expires in 5 days", "backup 3 days old" | Re-engagement pushes ("We miss you") |
+| **Quiet hours**, alert batching, per-alert snooze, "mute this kind" | Red badge counts on the app icon for non-urgent things |
+| **Benchmark history**: "M4 Max decode +12 % after Ollama 0.9" | Infinite feeds, autoplay, gamified dashboards |
+| **Hardware health trends**: battery cycles, SSD wear, fan hours | Dark-pattern upsells inside alerts |
+| **Machine spec card** export (Markdown/PNG) for issues and forums | Default-on sharing |
+| **Changelog of your machine**: events feed (device offline, update installed) | Notifications without an action |
+
+- **Exit:** every notification type has an off switch and a stated reason; default install sends ≤ 1 non-critical notification per week.
+
+### Later / Ideas backlog (validated against community tools, not committed)
+- Prometheus `/metrics` export and Home Assistant sensor integration.
+- Uptime checks for localhost/tailnet URLs; TLS expiry of self-hosted services.
+- GitHub Actions / CI run status for current repos; local test-run timings.
+- Per-process power/energy impact; "what woke my fans" log.
+- `argus` CLI (`argus status --json`, `argus ports`, `argus ai bench`) for scripting and SSH sessions.
+- Raspberry Pi / headless Linux "host only" build.
+
 ## 4. Suggested Immediate Next Actions
 
-1. **Kick off Phase 1 (v0.1 Prototype):** Split `ArgusShared` out of `macos/Packages/ArgusCore/Package.swift` so macOS and iOS share models and `sync-v1` frames immediately.
-2. **Implement user-space macOS collectors + `libproc` port monitor** (and run the quick Apple Silicon `IOReport`/`IOHIDEventSystem` spike to record privilege findings in ADR-002).
-3. **Stand up macOS Host Mode + iOS SwiftUI viewer** over `wss://<host>:48291/argus/v1` with Bonjour + QR `hosts` array (LAN + optional Tailscale IP).
-4. **Keep `TODO.md` synced** as the quick checkbox tracker while using this `ROADMAP.md` for milestone order and exit criteria.
+1. **Milestone 8 first:** land the `SYSTEM.md` theme file on macOS + iOS, then Linux, Windows, Android. Use `docs/design/mockup.html` as visual reference.
+2. **Write ADR-0007** "Module interface & sync `modules` extension" and `shared/schema/v2.sql`.
+3. **Ship `localai` + `tailnet`** (highest community demand), then `usage`, `containers`, `vms`.
+4. **Deploy Cloudflare Workers** (still open from Phase 5) and finalize brand/bundle IDs (Phase 0).
+5. **Keep `TODO.md` synced** as the checkbox tracker; this file holds order and exit criteria.

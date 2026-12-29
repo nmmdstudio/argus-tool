@@ -16,7 +16,7 @@ Argus is built around five core principles:
 
 ```text
 +-------------------------------------------------------------------------+
-|                       DESKTOP HOST (macOS / Windows)                    |
+|                       DESKTOP HOST (macOS / Linux / Windows)                  |
 |                                                                         |
 |  +-----------------------+          +--------------------------------+  |
 |  |   Main Dashboard App  |          |  Menu-Bar / System-Tray Agent  |  |
@@ -82,7 +82,7 @@ Argus is built around five core principles:
 
 ---
 
-## 4. Windows Architecture (Planned — Phase 4)
+## 4. Windows Architecture (Scaffolded — Phase 4; build verified on Windows CI)
 
 ### Stack
 
@@ -176,16 +176,54 @@ Argus does not collect usage telemetry, crash dumps, or hardware profiles. The o
 
 ---
 
-## 9. Linux Architecture (Planned — Arch & Debian/Ubuntu, Phase 3)
+## 9. Linux Architecture (Implemented — Arch & Debian/Ubuntu, Phase 3)
 
 ### Stack & Scope
 - Native Linux desktop app, system-tray agent, and optional minimal sensor helper implementing the exact contracts in `shared/` (SQLite schema, `export-v1`, `sync-protocol-v1`, `analytics-ping-v1`).
 - Specific UI toolkit and implementation language will be locked in a dedicated Linux ADR before Phase 3 kickoff.
 
-### Telemetry & Developer APIs (Planned)
+### Telemetry & Developer APIs
 - **CPU / RAM / Thermals / Brightness / Network:** `/proc` (`stat`, `meminfo`, `net/dev`) and `/sys` (`hwmon`, `class/backlight`, GPU sysfs counters / vendor APIs).
 - **Ports & Processes:** `/proc/net/tcp*`, `/proc/net/udp*`, `/proc/<pid>/fd`, and `/proc/<pid>/cwd` for port-to-project mapping and UID-scoped process control.
 - **Package Updates:** `pacman` / `checkupdates` (Arch Linux) and `apt` (Debian/Ubuntu).
 
-### Packaging (Planned)
+### Packaging
 - Native packages for **Arch Linux** (`.pkg.tar.zst` / PKGBUILD) and **Debian/Ubuntu** (`.deb`).
+
+---
+
+## 10. Developer Workstation Modules (Phase 6)
+
+New features are **modules** behind one interface so every platform implements the same
+contract and the UI stays generic.
+
+```text
+Module (per platform, user space unless noted)
+  id, displayName, availability() -> available | notInstalled | needsPermission
+  sample(every: interval) -> ModuleSnapshot      // pushed onto the Collector Bus
+  actions: [ModuleAction]                        // each declares risk: read | local-write | destructive
+```
+
+| Module | Source of truth (no SDKs, no scraping of web UIs) | Interval | Actions |
+|--|--|--|--|
+| `localai` | Ollama `/api/ps`, `/api/tags`; llama.cpp `/metrics` + `/slots`; LM Studio `/v1/models`; MLX/vLLM `/metrics` (Prometheus); process RSS + GPU memory from core collectors | 2 s | load / unload model, restart engine (local-write), speed test (fixed prompt, token cap) |
+| `usage` | Local logs only: `~/.claude/projects/**/*.jsonl`, `~/.codex/sessions`, Cursor/Gemini CLI local usage files; pricing table shipped with app, user-editable | 60 s, file watch | none (read) |
+| `containers` | Docker/OrbStack/Podman Engine API on the local Unix socket / named pipe | 5 s | start, stop, restart, tail logs |
+| `vms` | `utmctl`, `prlctl`, `limactl list --json`, `colima status -j`, `multipass list --format json`, `wsl -l -v`, Proxmox API token (opt-in) | 10 s | start, stop (destructive confirm) |
+| `tailnet` | `tailscale status --json` + `tailscale ping` (CLI, no SDK); route detection per `DESIGN.md` | 15 s | copy SSH, Wake-on-LAN (allowlisted MACs), open Screen Sharing/RDP/VNC |
+| `workstation` | toolchain `--version` probes, `brew outdated --json`, git status of user-listed roots, `security find-identity`, mkcert CA, Time Machine `tmutil` / restic snapshots, build-time hooks (opt-in shell hook writes to a local FIFO) | 5–30 min | reveal in Finder/Explorer, open repo |
+| `storage` | volume stats, SMART/NVMe wear (helper on Linux/Windows), reclaimable cache sizes | 30 min | reveal, clean selected cache (destructive confirm, moves to Trash) |
+| `digest` | local SQLite rollups only | weekly | export Markdown / image card |
+
+Rules:
+- **No new privileges.** Modules run in the agent's user context. Anything needing root reuses the existing helper with a new read-only method, reviewed via ADR.
+- **Remote actions** over `sync-v1` require `rw` pairing and are limited to the action's declared risk; `destructive` actions are never available remotely for VMs and storage.
+- **Usage data never leaves the device** and is not included in sync frames unless the user enables "Share usage with my devices".
+- **Sync extension:** `sync-v1` gains optional `modules` object in `snapshot` frames (additive; old viewers ignore it). Specified in `shared/specs/sync-protocol-v1.md` §modules (to be added).
+- **Schema:** new tables `module_samples(module, ts, key, value)` and `events(ts, module, kind, text)` in `shared/schema/v2.sql` with a forward migration from v1; same rollup policy as metrics.
+
+## 11. UI Architecture
+
+- One theme file per platform implements `docs/design/SYSTEM.md` tokens; views reference tokens only.
+- Screens are composed from the shared component set (`SYSTEM.md` §4); a new screen must map to the feature-to-screen table (§8) before implementation.
+- Agents follow `docs/design/TASTE.md` and attach light/dark screenshots to every UI PR.

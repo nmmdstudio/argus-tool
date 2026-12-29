@@ -1,6 +1,6 @@
 # Argus — Project TODO & Roadmap
 
-> Build order: **macOS + iOS v0.1 Prototype** → **macOS Full MVP** → **Linux (Arch/Deb)** → **Windows** → **Android + Tier 2/3 & Pro Features**. Pure-native per-platform stacks (no Rust/FFI core); `ArgusShared` shares Swift models and `sync-v1` protocol code between macOS and iOS.
+> Build order: **macOS + iOS v0.1 Prototype** → **macOS Full MVP** → **Linux (Arch/Deb)** → **Windows** → **Android + Tier 2/3 & Pro Features** → **UI v2 + Developer Workstation & Local AI**. Pure-native per-platform stacks (no Rust/FFI core); `ArgusShared` shares Swift models and `sync-v1` protocol code between macOS and iOS.
 
 ## Phase 0: Project Setup & Shared Foundations
 
@@ -108,3 +108,27 @@
 - [x] Add push/local alerts engine (`AlertEngine` in `ArgusShared`, macOS notifications wired in `AppRuntime`, Android M3E banner)
 - [x] Define Free vs. Pro feature boundaries and integrate Lemon Squeezy licensing client (`LicenseManager`, 14-day offline grace, macOS Settings UI)
 - [x] Add long-term trend views, benchmark comparison mode, and idle CPU/RAM profiling across all desktop platforms (`BenchmarkAnalyzer` + macOS `BenchmarksView` & Overview trend strip + `macos/Scripts/profile-idle.sh` + `linux/scripts/profile-idle.py`; Windows profiling runs on Windows host/CI)
+
+## Phase 6: UI v2 & Developer Workstation (see ROADMAP Milestones 8–12)
+
+### UI v2 "Instrument"
+- [x] Write design system (`docs/design/SYSTEM.md`), agent taste rules (`docs/design/TASTE.md`), reference mockup (`docs/design/mockup.html`)
+- [ ] macOS/iOS: `ArgusTheme` token file; migrate views; drop per-metric hues
+- [ ] Linux: `style.css` tokens; Windows: `Themes/Argus.xaml`; Android: `ArgusTheme.kt`
+- [ ] Command palette, Calm/Dense density, new sidebar grouping
+- [ ] CI: screenshot job (light/dark) per platform + `TASTE.md` checklist in PR template
+
+### Modules
+- [ ] ADR-0007 module interface; `shared/schema/v2.sql`; sync-v1 `modules` extension spec
+- [ ] `localai`: Ollama, llama.cpp, LM Studio, MLX, vLLM; tok/s, TTFT, models, bottleneck line, speed test, load/unload
+- [ ] `usage`: Claude Code, Codex, Cursor, Gemini CLI local logs; cost table; quota windows
+- [ ] `containers`: Docker / OrbStack / Podman (list, stats, logs, start/stop)
+- [ ] `vms`: UTM, Parallels, Lima/Colima, Multipass, WSL2, Proxmox (opt-in token)
+- [ ] `tailnet`: peers, direct/DERP, latency, key expiry; Copy SSH, Wake-on-LAN, Screen Sharing
+- [ ] `workstation`: toolchain drift, unpushed repos, cert/profile expiry, backup age, build timings
+- [ ] `storage`: SMART/wear, reclaimable dev caches, clean-to-Trash
+- [ ] Ports: project + branch column, conflict warning, kill tree
+
+### Calm retention
+- [ ] Weekly digest (opt-in), forecast alerts, quiet hours & batching, benchmark history, spec card export, events feed
+- [ ] Notification budget test: ≤ 1 non-critical notification/week by default
