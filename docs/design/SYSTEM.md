@@ -1,4 +1,24 @@
-# Argus Design System ("Instrument")
+# Argus Design System
+
+> **v3 (2026-12-29) — native first.** The custom "Instrument" skin (graphite neutrals, amber
+> accent, mono everywhere) read as a designed-for-Dribbble look, not a real app. v3 replaces it:
+>
+> 1. **Each platform looks exactly like its own first-party apps** (macOS: Activity Monitor,
+>    System Settings; Windows: Settings, Task Manager; iOS: Settings, Health; Android: Settings, Files).
+>    Use system controls, system materials (Liquid Glass, Mica, M3 surfaces) and **system colours**.
+> 2. **Accent = the system accent** (`.tint` / `AccentFillColorDefault` / `colorScheme.primary`
+>    / `@accent_color`). No brand accent.
+> 3. **Type = the system UI font** with tabular digits. Mono only for ports, PIDs, IPs, hashes, quant names.
+> 4. **Metric hues follow Apple's Activity Monitor convention** and the old `DESIGN.md` §1.3 table:
+>    CPU blue, memory green, GPU purple, network teal, temperature orange, using system colours
+>    (`systemBlue`, `systemGreen`…). Hue appears only in the sparkline/icon, never on the value text.
+> 5. **Title Case on macOS/Windows buttons and section headers** where the platform does (macOS HIG);
+>    sentence case on Android and Windows body text. Follow the platform, not a house style.
+>
+> Sections below still apply for **layout, density, component behaviour, copy and the slop
+> list**. Where §2.1–2.3 colour/type values conflict with these five rules, these rules win;
+> the hex values remain only as fallbacks for the web mockup and GTK. Reference: `mockup.html`.
+
 
 - Status: v2, 2026-12-29. Supersedes the colour table in `DESIGN.md` §1.3 where they disagree.
 - Audience: humans **and coding agents**. Every rule here is checkable. If a rule is ambiguous, follow the stricter reading.

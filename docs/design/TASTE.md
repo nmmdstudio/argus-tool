@@ -19,7 +19,9 @@ https://github.com/heydamir/unslop, CC BY 4.0.
 If any of these appear, the change fails review:
 
 - Gradients (backgrounds, text, buttons, chart fills), glows, glassy blobs, noise textures added for "depth".
-- Purple/blue "AI" palettes, more than one accent hue, rainbow per-metric colours.
+- Purple/blue "AI" palettes or a custom brand accent instead of the system accent.
+- Custom-drawn controls where a native one exists (buttons, segmented controls, tables, lists, toggles).
+- Monospace for anything other than ports, PIDs, IPs, hashes and model quant names.
 - Emoji in UI labels; sparkle "New ✨" or "AI" badges.
 - Icons inside coloured rounded squares; an icon on every card title.
 - UPPERCASE TRACKED LABELS; title case on everything.
@@ -42,6 +44,7 @@ If any of these appear, the change fails review:
 - **Real edge cases:** long hostnames, 6-digit PIDs, 0 devices, 40 devices, offline, permission denied, RTL not required but no clipping at 200 % text.
 - **One primary action per view.** Everything else is secondary or quiet.
 - **Copy is UI.** Every label is the shortest unambiguous phrase. Units always shown.
+- **Would Apple/Microsoft/Google ship this screen?** Put it next to Activity Monitor, Task Manager, iOS Settings or Android Settings. If it looks like a different app, it's wrong.
 - **Respect the platform.** Native controls, native menus, native shortcuts. Material (glass, Mica) is chrome only; content uses `SYSTEM.md` tokens.
 
 ## 4. Review checklist (paste into PRs)

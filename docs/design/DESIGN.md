@@ -11,8 +11,7 @@ platform layer is the **material and chrome** (Liquid Glass, Mica, Material 3 Ex
 libadwaita, Kirigami). Nothing in this document asks one platform to imitate another.
 
 > **v2 (2026-12-29):** Tokens, components and colour now live in [`SYSTEM.md`](./SYSTEM.md) and
-> taste rules in [`TASTE.md`](./TASTE.md). Where §1.3 below conflicts (per-metric teal/indigo/purple
-> colours), `SYSTEM.md` wins: series are distinguished by line style and text tags, not hue.
+> taste rules in [`TASTE.md`](./TASTE.md). SYSTEM.md v3 is native-first: the §1.3 system-colour roles below stay in force.
 > This file remains the authority for per-platform material and API rules.
 
 Sections 2 to 5 each end with a "must not" list. Those are review blockers, not suggestions.
