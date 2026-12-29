@@ -130,30 +130,15 @@ jobs:
         run: bash -n linux/packaging/debian/build-deb.sh
 
       - name: Windows scaffold static verification
-        # verify_static.py check #5 attributes *uncommitted working-tree*
-        # changes to a local task; on a clean CI checkout that single check
-        # always reports "this task's changes are visible to git". Tolerate
-        # that one known failure only — any other failure still fails the job.
+        # --ci mode fits a clean checkout: instead of attributing uncommitted
+        # working-tree changes (meaningless on CI), it verifies the scaffold
+        # is committed via `git ls-files`.
         run: |
           if [ ! -f windows/tools/verify_static.py ]; then
             echo "::notice::windows/tools/verify_static.py not present yet — skipping"
             exit 0
           fi
-          set +e
-          output="$(python3 windows/tools/verify_static.py 2>&1)"
-          status=$?
-          set -e
-          printf '%s\n' "$output"
-          if [ "$status" -eq 0 ]; then
-            exit 0
-          fi
-          failures="$(printf '%s\n' "$output" | grep '^  - ' || true)"
-          failure_count="$(printf '%s\n' "$failures" | grep -c . || true)"
-          if [ "$failure_count" -eq 1 ] && printf '%s' "$failures" | grep -q 'visible to git'; then
-            echo "::notice::verify_static.py repo-scope check is meaningless on a clean CI checkout — tolerated (all other checks passed)"
-            exit 0
-          fi
-          exit "$status"
+          python3 windows/tools/verify_static.py --ci
 
   # ---------------------------------------------------------------------------
   # Windows — .NET tests (Release)

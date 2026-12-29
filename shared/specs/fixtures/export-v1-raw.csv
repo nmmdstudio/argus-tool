@@ -1,0 +1,3 @@
+timestamp,cpu_usage_percent,memory_used_bytes,memory_total_bytes,memory_pressure,gpu_usage_percent,npu_usage_percent,thermal_celsius,net_down_bytes_per_sec,net_up_bytes_per_sec,display_brightness
+2026-12-15T12:00:00Z,42.5,8589934592,17179869184,nominal,18.25,5.5,51.25,102400,20480,0.75
+2026-12-15T12:00:01Z,12.5,8589934592,17179869184,nominal,,,,0,0,

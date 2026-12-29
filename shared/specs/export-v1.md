@@ -1,13 +1,28 @@
 # Spec: Export Format v1 (`export-v1`)
 
-> **Status:** Draft — resolve all TODOs before M1 exit (ArgusCore exporters).
+> **Status:** v1 LOCKED (raw tier) — §1/§3/§4/§5 are normative and enforced by
+> golden fixtures in [`shared/specs/fixtures/`](./fixtures/).
 > **Canonical references:** `ARCHITECTURE.md` §5 (Storage/Export), `shared/schema/v1.sql`.
-> **Implementations:** macOS `ArgusCore` (M1) · Windows `Argus.Core` (M5) — identical names, ordering, units, and time format on both platforms so external analysis scripts work unchanged.
+> **Implementations:** macOS `ArgusCore` (Swift) · Linux `argus_linux` (Python) · Windows `Argus.Core` (C#) — identical names, ordering, units, and time format so external analysis scripts work unchanged on files from every platform.
 
-## 1. Cross-Platform Guarantees
+## 1. Cross-Platform Guarantees (LOCKED)
 
-- [ ] TODO: add a golden-file test (checked-in fixtures under `shared/specs/fixtures/`) that fails CI when either platform's CSV/JSON drifts from this spec.
-- [ ] TODO: state the policy for unrepresented columns (sensor unavailable on one platform) — same NULL/empty rules on both.
+The golden fixtures are the byte-level contract; CI fails when any platform's
+exporter drifts from them:
+
+- [`fixtures/export-v1-raw.csv`](./fixtures/export-v1-raw.csv) — the canonical
+  11-column CSV with two deterministic rows (one fully populated, one minimal).
+- [`fixtures/export-v1-raw.json`](./fixtures/export-v1-raw.json) — the canonical
+  `export-v1` envelope for the same two rows, with `generated_at` pinned to
+  `2026-12-15T12:05:00Z`.
+- Enforcers: `macos/Packages/ArgusCore/Tests/ArgusCoreTests/BenchmarkAndExportGoldenTests.swift`
+  (byte-for-byte) and `linux/tests/test_export_golden.py` (byte-for-byte CSV;
+  JSON compared after normalizing the two allowed-varying fields: `generated_at`
+  and `host.platform`).
+
+Sensor availability is serialized identically everywhere: a metric a host
+cannot sample renders as an empty CSV cell / an omitted JSON key (§3) — never
+`0`, never a fabricated value.
 
 ## 2. Resolution Tiers
 
@@ -22,51 +37,83 @@ Exactly one tier per export request:
 - [ ] TODO: lock the allowed windows per tier (spec + export UI must agree).
 - [ ] TODO: define behavior when a requested window extends beyond retention — clip and annotate in metadata rather than erroring.
 
-## 3. Time Format & Units
+## 3. Time Format & Units (LOCKED)
 
-- [ ] TODO: pick ONE timestamp format for exports — recommendation: ISO 8601 UTC (`2026-12-15T12:34:56.789Z`) for human-friendliness; epoch millis stays DB-only.
-- Units (must match `v1.sql` column semantics):
-  - utilization/percent: `0.0–100.0` (CPU, GPU, NPU, brightness, memory pressure)
+- Timestamps: **ISO-8601 UTC at seconds precision, `YYYY-MM-DDTHH:MM:SSZ`**
+  (e.g. `2026-12-15T12:00:00Z`) — in both CSV and JSON. Epoch millis stay
+  DB-internal (`v1.sql`) and never appear in exports.
+- Units (matching `v1.sql` semantics):
+  - utilization/percent: `0.0–100.0` (CPU, GPU, NPU, brightness)
   - memory: integer bytes (never MiB/GiB)
   - network: bytes/sec
   - temperatures: °C
-- [ ] TODO: define NULL semantics in output — empty CSV cell / omitted JSON key, never `0`.
+- **NULL semantics (LOCKED):** a sensor that did not report renders as an
+  EMPTY CSV cell; in `samples` objects the corresponding key is OMITTED
+  entirely. Never `0`, never a fabricated reading, never an explicit `null`.
 
-## 4. CSV Contract
+## 4. CSV Contract (LOCKED)
 
-- RFC 4180: comma delimiter, header row always present, UTF-8, `\n` line endings.
-- Filename: `argus_<tier>_<start>_<end>.csv`
-  - [ ] TODO: finalize the embedded timestamp format (sortable, no colons).
-- Canonical column order (draft — names must match `v1.sql` exactly):
+- RFC 4180: comma delimiter, header row always present, UTF-8, `\n` line
+  endings, trailing newline. Every field is numeric or fixed vocabulary, so no
+  quoting is emitted today (add an escaping rule before ever introducing a
+  free-text field).
+- **Canonical 11-column order** — identical in the Swift, Python, and C#
+  exporters (`MetricsExporter.csvColumns` / `argus_linux.export.CSV_COLUMNS`):
 
   ```text
-  ts_millis,cpu_total_pct,cpu_user_pct,cpu_system_pct,load_avg_1m,
-  mem_total_bytes,mem_used_bytes,mem_available_bytes,swap_used_bytes,mem_pressure_pct,
-  gpu_util_pct,npu_util_pct,npu_power_mw,cpu_temp_c,gpu_temp_c,thermal_state,
-  brightness_pct,net_rx_bytes_sec,net_tx_bytes_sec,availability_mask
+  timestamp,cpu_usage_percent,memory_used_bytes,memory_total_bytes,memory_pressure,
+  gpu_usage_percent,npu_usage_percent,thermal_celsius,net_down_bytes_per_sec,
+  net_up_bytes_per_sec,display_brightness
   ```
 
-- [ ] TODO: review/trim this list — do we export `availability_mask` at all?
-- [ ] TODO: define rollup CSV columns (`*_min/_avg/_max` triplets per `v1.sql`).
+- Timestamps per §3; missing sensors per §3 (see the fixture's minimal row for
+  the exact empty-cell layout, including the trailing comma for a missing
+  `display_brightness`).
+- **Filename (LOCKED):** `argus_<tier>_<YYYYMMDDTHHMMSSZ>_<YYYYMMDDTHHMMSSZ>.<ext>`
+  — UTC, colon-free (safe for every filesystem), leading dot on the extension
+  stripped (e.g. `argus_raw_20261215T120000Z_20261215T120001Z.csv`).
+- Byte-level reference: [`fixtures/export-v1-raw.csv`](./fixtures/export-v1-raw.csv).
+- [ ] TODO: rollup CSVs (1m/15m tiers) render one row per bucket from
+      `*_min/_avg/_max` triplets — lock that column set when the rollup export
+      UI lands (additive v1.x change; the raw column order above never changes).
 
-## 5. JSON Contract
+## 5. JSON Contract (LOCKED)
 
 ```json
 {
   "spec": "argus-export",
   "version": 1,
-  "generated_at": "<TODO ISO-8601>",
-  "tier": "raw | 1m | 15m",
-  "window": { "start": "<TODO>", "end": "<TODO>" },
-  "host": { "platform": "macos | windows", "argus_version": "<TODO>" },
+  "generated_at": "2026-12-15T12:05:00Z",
+  "tier": "raw",
+  "window": { "start": "2026-12-15T12:00:00Z", "end": "2026-12-15T12:00:01Z" },
+  "host": { "platform": "macos", "argus_version": "0.1.0" },
   "samples": [
-    { "ts_millis": 0, "cpu_total_pct": 12.5, "TODO": "remaining fields mirror the CSV column set" }
+    {
+      "brightness": { "level": 0.75 },
+      "cpu": { "usagePercent": 42.5 },
+      "gpu": { "usagePercent": 18.25 },
+      "memory": { "pressure": "nominal", "totalBytes": 17179869184, "usedBytes": 8589934592 },
+      "network": { "bytesPerSecondIn": 102400, "bytesPerSecondOut": 20480 },
+      "npu": { "usagePercent": 5.5 },
+      "thermal": { "celsius": 51.25, "sensor": "CPU" },
+      "timestamp": "2026-12-15T12:00:00Z"
+    }
   ]
 }
 ```
 
-- [ ] TODO: finalize the `host` block — platform + app version only? (Keep consistent with the minimal-analytics stance in `ARCHITECTURE.md` §8: no hardware model.)
-- [ ] TODO: define streaming/chunking behavior for large raw windows.
+- Envelope keys: `spec`, `version`, `generated_at`, `tier`, `window{start,end}`,
+  `host{platform,argus_version}`, `samples`. Encoding is **compact JSON with
+  sorted keys**, byte-identical across platforms.
+- `samples` use the per-snapshot schema shown (camelCase metric keys); keys
+  for unsampled optional metrics are OMITTED (§3). Dates are ISO-8601 UTC (§3).
+- `host` carries platform string + app version ONLY — no hardware model, per
+  the minimal-analytics stance in `ARCHITECTURE.md` §8.
+- `generated_at` is caller-suppliable for deterministic exports (defaults to
+  "now"); the golden fixture pins `2026-12-15T12:05:00Z`. `host.platform` is
+  the only other allowed-varying field between platforms.
+- Byte-level reference: [`fixtures/export-v1-raw.json`](./fixtures/export-v1-raw.json).
+- [ ] TODO: define streaming/chunking behavior for very large raw windows.
 
 ## 6. Versioning & Compatibility
 

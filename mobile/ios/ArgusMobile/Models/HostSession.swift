@@ -28,6 +28,8 @@ final class HostSession {
     }
 
     static let historyCapacity = 60
+    /// Newest alerts stay at the front; older events trim off the back.
+    static let alertCapacity = 10
 
     private(set) var state: SyncConnectionState = .disconnected
     /// Most recent connection failure; kept until the next successful connect so it stays
@@ -41,6 +43,10 @@ final class HostSession {
     private(set) var cpuHistory: [Sample] = []
     private(set) var memoryHistory: [Sample] = []
     private(set) var ports: [PortEntry] = []
+    /// Sustained-threshold alerts fired by the host's telemetry, newest first and
+    /// capped at `alertCapacity`. Survives a dropped link (they explain the drop);
+    /// only an explicit disconnect or dismissal removes them.
+    private(set) var activeAlerts: [AlertEvent] = []
     /// PIDs with a stop request in flight.
     private(set) var pendingStops: Set<Int32> = []
     var notice: Notice?
@@ -50,6 +56,8 @@ final class HostSession {
     /// down a connection started on the same client right afterwards.
     @ObservationIgnored private var client: SyncClient?
     @ObservationIgnored private var sampleCount = 0
+    /// Breach timers and cooldown state — mutable engine internals, not observable UI state.
+    @ObservationIgnored private var alertEngine = AlertEngine()
 
     var isConnected: Bool {
         if case .connected = state { true } else { false }
@@ -95,7 +103,20 @@ final class HostSession {
         await client?.disconnect()
         client = nil
         connectionEnded()
+        // An explicit disconnect means the viewer is done with this host:
+        // alerts go with the session.
+        activeAlerts.removeAll()
         state = .disconnected
+    }
+
+    /// Removes one alert (its per-card ✕ button).
+    func dismissAlert(_ id: UUID) {
+        activeAlerts.removeAll { $0.id == id }
+    }
+
+    /// Removes every alert (the "Clear" button).
+    func clearAlerts() {
+        activeAlerts.removeAll()
     }
 
     /// Asks the host to stop the process behind `entry`. Only valid with `.rw` permission;
@@ -141,10 +162,20 @@ final class HostSession {
         case let .snapshot(snapshot):
             self.snapshot = snapshot
             record(snapshot)
+            recordAlerts(
+                alertEngine.evaluate(snapshot: snapshot, ports: ports, now: snapshot.timestamp)
+            )
 
         case let .ports(entries):
             ports = entries.sorted { ($0.port, $0.pid) < ($1.port, $1.pid) }
             pendingStops.formIntersection(entries.map(\.pid))
+            // Re-evaluating on the ports frame too makes duplicate-port alerts fire
+            // promptly instead of waiting for the next snapshot (up to a second later).
+            if let snapshot {
+                recordAlerts(
+                    alertEngine.evaluate(snapshot: snapshot, ports: entries, now: Date())
+                )
+            }
 
         case let .stopResult(ok, pid, reason):
             pendingStops.remove(pid)
@@ -165,6 +196,20 @@ final class HostSession {
     private func connectionEnded() {
         permission = nil
         pendingStops.removeAll()
+        // Breach timers and cooldowns belong to the link that just ended; a reconnect
+        // evaluates from a clean slate. `AlertEngine` has no reset() — it is a value
+        // type, so a fresh instance is the reset. Fired events stay visible: they
+        // explain what was happening when the link dropped (DESIGN.md §1.1.5).
+        alertEngine = AlertEngine()
+    }
+
+    /// Prepends freshly fired events, newest first, and trims the list to capacity.
+    private func recordAlerts(_ events: [AlertEvent]) {
+        guard !events.isEmpty else { return }
+        activeAlerts = events + activeAlerts
+        if activeAlerts.count > Self.alertCapacity {
+            activeAlerts.removeLast(activeAlerts.count - Self.alertCapacity)
+        }
     }
 
     private func record(_ snapshot: SystemSnapshot) {

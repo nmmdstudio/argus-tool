@@ -107,4 +107,4 @@
 - [ ] Deploy Cloudflare Workers (`wrangler deploy`), configure D1 & secrets, and wire production endpoint URLs
 - [x] Add push/local alerts engine (`AlertEngine` in `ArgusShared`, macOS notifications wired in `AppRuntime`, Android M3E banner)
 - [x] Define Free vs. Pro feature boundaries and integrate Lemon Squeezy licensing client (`LicenseManager`, 14-day offline grace, macOS Settings UI)
-- [ ] Add long-term trend views, benchmark comparison mode, and idle CPU/RAM profiling across all desktop platforms
+- [x] Add long-term trend views, benchmark comparison mode, and idle CPU/RAM profiling across all desktop platforms (`BenchmarkAnalyzer` + macOS `BenchmarksView` & Overview trend strip + `macos/Scripts/profile-idle.sh` + `linux/scripts/profile-idle.py`; Windows profiling runs on Windows host/CI)

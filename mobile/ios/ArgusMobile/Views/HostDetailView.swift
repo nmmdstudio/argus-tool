@@ -92,13 +92,16 @@ struct HostDetailView: View {
     @ViewBuilder
     private var messages: some View {
         let failure = session.isConnected ? nil : session.lastFailure
-        if failure != nil || session.notice != nil || remoteSummary != nil {
+        if failure != nil || session.notice != nil || remoteSummary != nil || !session.activeAlerts.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 if let remoteSummary {
                     Text(remoteSummary)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 4)
+                }
+                if !session.activeAlerts.isEmpty {
+                    alertCards
                 }
                 if let failure {
                     failureMessage(failure)
@@ -110,6 +113,44 @@ struct HostDetailView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Alerts (content layer: solid semantic tinted cards, never glass)
+
+    /// Sustained-threshold alerts, newest first. Colour is never the only signal:
+    /// each card carries a severity text badge, and the whole block desaturates with
+    /// the metrics when the link drops (stale ≠ live, DESIGN.md §1.1.5).
+    private var alertCards: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Alerts")
+                    .font(.headline)
+                Spacer()
+                if session.activeAlerts.count > 1 {
+                    Button("Clear", action: { session.clearAlerts() })
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color(.tertiarySystemFill), in: Capsule())
+                        .frame(
+                            minWidth: ArgusTheme.minimumHitTarget,
+                            minHeight: ArgusTheme.minimumHitTarget
+                        )
+                        .contentShape(.rect)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear all alerts")
+                }
+            }
+            .padding(.horizontal, 4)
+
+            ForEach(session.activeAlerts) { event in
+                AlertCard(event: event) {
+                    session.dismissAlert(event.id)
+                }
+            }
+        }
+        .saturation(session.isConnected ? 1 : 0)
     }
 
     private func failureMessage(_ failure: HostSession.Failure) -> some View {
@@ -318,6 +359,67 @@ private struct HostHeaderPills: View {
         case let .connected(host): "Connected to \(host)"
         default: title
         }
+    }
+}
+
+// MARK: - Alerts (content layer)
+
+/// One sustained-threshold alert as a solid, semantically tinted card: severity icon and
+/// badge carry the colour, the title and message carry the meaning, the timestamp grounds
+/// it in time, and the ✕ dismisses exactly this alert. Solid fill — no glass on content.
+private struct AlertCard: View {
+    let event: AlertEvent
+    let onDismiss: () -> Void
+
+    /// Critical = destructive red, warning = orange (DESIGN.md §1.3 semantic roles).
+    private var tint: Color {
+        event.severity == .critical ? ArgusTheme.destructive : .orange
+    }
+
+    private var systemImage: String {
+        event.severity == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill"
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: systemImage)
+                .font(.title3)
+                .foregroundStyle(tint)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(event.title)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    Text(event.severity.rawValue.capitalized)
+                        .font(.caption2.weight(.bold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .foregroundStyle(tint)
+                        .background(tint.opacity(0.15), in: Capsule())
+                }
+                Text(event.message)
+                    .font(.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(event.timestamp, format: .relative(presentation: .named))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 0)
+
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: ArgusTheme.minimumHitTarget, height: ArgusTheme.minimumHitTarget)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss alert: \(event.title)")
+        }
+        .padding(14)
+        .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
 

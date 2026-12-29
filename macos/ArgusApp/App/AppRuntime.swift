@@ -64,6 +64,17 @@ final class AppRuntime {
     // Settings
     var launchAtLoginEnabled: Bool = false
     var analyticsOptOut: Bool = false
+    var remoteEndpoints: RemoteEndpointConfig = RemoteEndpointConfig()
+    var endpointsMessage: String?
+
+    // Benchmarks & Trends
+    var isRecordingBenchmark: Bool = false
+    var activeBenchmarkName: String = ""
+    var activeBenchmarkSamples: [SystemSnapshot] = []
+    var savedBenchmarks: [BenchmarkRun] = []
+    var selectedBaselineID: UUID?
+    var selectedCandidateID: UUID?
+    var trendSummary: TrendSummary?
 
     // Alerts & Pro Licensing (Phase 5)
     var alertRules: [AlertRule] = AlertRule.defaults
@@ -139,6 +150,12 @@ final class AppRuntime {
                 self.history.append(snapshot)
                 if self.history.count > self.maxHistoryCount {
                     self.history.removeFirst(self.history.count - self.maxHistoryCount)
+                }
+                if self.isRecordingBenchmark {
+                    self.activeBenchmarkSamples.append(snapshot)
+                    if self.activeBenchmarkSamples.count > 3_600 {
+                        self.activeBenchmarkSamples.removeFirst(self.activeBenchmarkSamples.count - 3_600)
+                    }
                 }
                 if self.hasPersistentStore {
                     await self.metricsStore.record(snapshot)
@@ -222,11 +239,14 @@ final class AppRuntime {
     func loadHistory(window: MetricsStore.HistoryWindow) async {
         guard hasPersistentStore else {
             historyPoints = []
+            trendSummary = nil
             return
         }
         do {
             _ = try await metricsStore.flushSnapshots()
-            historyPoints = try await metricsStore.queryHistory(window: window)
+            let points = try await metricsStore.queryHistory(window: window)
+            historyPoints = points
+            trendSummary = BenchmarkAnalyzer.analyzeTrend(windowLabel: window.rawValue, points: points)
             await refreshStoreStats()
         } catch {
             storeError = error.localizedDescription
@@ -380,8 +400,23 @@ final class AppRuntime {
            let decoded = try? LicenseManager.decodeState(from: rawLicense) {
             licenseState = LicenseManager.effectiveState(decoded)
         }
+        if let rawBenchmarks = try? await metricsStore.configValue(forKey: BenchmarkAnalyzer.configStorageKey),
+           let runs = try? BenchmarkAnalyzer.decodeRuns(rawBenchmarks) {
+            savedBenchmarks = runs
+            if selectedBaselineID == nil { selectedBaselineID = runs.count > 1 ? runs[1].id : runs.first?.id }
+            if selectedCandidateID == nil { selectedCandidateID = runs.first?.id }
+        }
+        let analyticsRaw = try? await metricsStore.configValue(forKey: RemoteEndpointConfig.analyticsEndpointKey)
+        let signalingRaw = try? await metricsStore.configValue(forKey: RemoteEndpointConfig.signalingEndpointKey)
+        let relayRaw = try? await metricsStore.configValue(forKey: RemoteEndpointConfig.proRelayEndpointKey)
+        let endpoints = RemoteEndpointConfig(
+            analyticsPingURL: RemoteEndpointConfig.validatedAnalyticsURL(from: analyticsRaw),
+            signalingBaseURL: RemoteEndpointConfig.validatedWebSocketBaseURL(from: signalingRaw),
+            proRelayBaseURL: RemoteEndpointConfig.validatedWebSocketBaseURL(from: relayRaw)
+        )
+        remoteEndpoints = endpoints
         _ = await ActiveDevicePing.sendIfDue(
-            endpoint: nil,
+            endpoint: endpoints.analyticsPingURL,
             platform: .macOS,
             readConfig: { [store = metricsStore] key in
                 try? await store.configValue(forKey: key)
@@ -390,6 +425,125 @@ final class AppRuntime {
                 try? await store.setConfigValue(value, forKey: key)
             }
         )
+    }
+
+    // MARK: - Benchmarks & Remote Endpoints
+
+    var benchmarkDelta: BenchmarkDelta? {
+        guard let baselineID = selectedBaselineID,
+              let candidateID = selectedCandidateID,
+              baselineID != candidateID,
+              let baseline = savedBenchmarks.first(where: { $0.id == baselineID }),
+              let candidate = savedBenchmarks.first(where: { $0.id == candidateID }) else {
+            return nil
+        }
+        return BenchmarkAnalyzer.compare(baseline: baseline, candidate: candidate)
+    }
+
+    func startBenchmark(name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        activeBenchmarkName = trimmed.isEmpty
+            ? "Run \(Date().formatted(date: .omitted, time: .shortened))"
+            : trimmed
+        activeBenchmarkSamples = latestSnapshot.map { [$0] } ?? []
+        isRecordingBenchmark = true
+        lastActionMessage = "Recording benchmark \"\(activeBenchmarkName)\"…"
+    }
+
+    func stopBenchmark() {
+        guard isRecordingBenchmark else { return }
+        isRecordingBenchmark = false
+        let name = activeBenchmarkName
+        let samples = activeBenchmarkSamples
+        activeBenchmarkSamples = []
+        guard let run = BenchmarkAnalyzer.summarize(name: name, snapshots: samples) else {
+            lastActionMessage = "No samples captured for benchmark."
+            return
+        }
+        appendBenchmarkRun(run)
+        lastActionMessage = "Saved benchmark \"\(run.name)\" (\(run.sampleCount) sample(s))."
+    }
+
+    func captureHistoryAsBenchmark(name: String, window: MetricsStore.HistoryWindow) {
+        Task {
+            guard hasPersistentStore else {
+                lastActionMessage = "Persistent SQLite store unavailable."
+                return
+            }
+            _ = try? await metricsStore.flushSnapshots()
+            let points = (try? await metricsStore.queryHistory(window: window)) ?? []
+            let label = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? "\(window.rawValue) Snapshot"
+                : name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let run = BenchmarkAnalyzer.summarize(name: label, historyPoints: points) else {
+                lastActionMessage = "No history buckets available for \(window.rawValue) yet."
+                return
+            }
+            appendBenchmarkRun(run)
+            lastActionMessage = "Captured \(window.rawValue) benchmark \"\(run.name)\"."
+        }
+    }
+
+    func deleteBenchmark(id: UUID) {
+        savedBenchmarks.removeAll { $0.id == id }
+        if selectedBaselineID == id { selectedBaselineID = savedBenchmarks.dropFirst().first?.id ?? savedBenchmarks.first?.id }
+        if selectedCandidateID == id { selectedCandidateID = savedBenchmarks.first?.id }
+        persistBenchmarks()
+    }
+
+    private func appendBenchmarkRun(_ run: BenchmarkRun) {
+        savedBenchmarks.insert(run, at: 0)
+        if let currentCandidate = selectedCandidateID {
+            selectedBaselineID = currentCandidate
+        }
+        selectedCandidateID = run.id
+        persistBenchmarks()
+    }
+
+    private func persistBenchmarks() {
+        guard hasPersistentStore,
+              let encoded = try? BenchmarkAnalyzer.encodeRuns(savedBenchmarks) else {
+            return
+        }
+        Task {
+            try? await metricsStore.setConfigValue(encoded, forKey: BenchmarkAnalyzer.configStorageKey)
+        }
+    }
+
+    func saveRemoteEndpoints(analytics: String, signaling: String, relay: String) {
+        let analyticsTrimmed = analytics.trimmingCharacters(in: .whitespacesAndNewlines)
+        let signalingTrimmed = signaling.trimmingCharacters(in: .whitespacesAndNewlines)
+        let relayTrimmed = relay.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let analyticsURL = RemoteEndpointConfig.validatedAnalyticsURL(from: analyticsTrimmed)
+        let signalingURL = RemoteEndpointConfig.validatedWebSocketBaseURL(from: signalingTrimmed)
+        let relayURL = RemoteEndpointConfig.validatedWebSocketBaseURL(from: relayTrimmed)
+
+        if !analyticsTrimmed.isEmpty && analyticsURL == nil {
+            endpointsMessage = "Analytics URL must use https:// (or http:// on localhost)."
+            return
+        }
+        if !signalingTrimmed.isEmpty && signalingURL == nil {
+            endpointsMessage = "Signaling URL must use wss:// (or ws:// on localhost)."
+            return
+        }
+        if !relayTrimmed.isEmpty && relayURL == nil {
+            endpointsMessage = "Pro Relay URL must use wss:// (or ws:// on localhost)."
+            return
+        }
+
+        remoteEndpoints = RemoteEndpointConfig(
+            analyticsPingURL: analyticsURL,
+            signalingBaseURL: signalingURL,
+            proRelayBaseURL: relayURL
+        )
+        endpointsMessage = "Remote endpoints saved."
+        guard hasPersistentStore else { return }
+        Task {
+            try? await metricsStore.setConfigValue(analyticsURL?.absoluteString ?? "", forKey: RemoteEndpointConfig.analyticsEndpointKey)
+            try? await metricsStore.setConfigValue(signalingURL?.absoluteString ?? "", forKey: RemoteEndpointConfig.signalingEndpointKey)
+            try? await metricsStore.setConfigValue(relayURL?.absoluteString ?? "", forKey: RemoteEndpointConfig.proRelayEndpointKey)
+        }
     }
 
     // MARK: - Alerts & Licensing

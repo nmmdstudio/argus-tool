@@ -84,8 +84,29 @@ Envelope: `{ "v": 1, "type": "<frame>", "ts": <epoch-millis>, ... }`
 
 - `v: 1` appears in the envelope, TXT records, and QR payload. Additive fields only within v1; breaking changes → v2 + negotiation in `hello`.
 
-## 9. Open TODO Checklist
+## 9. Tier 2 & Tier 3 Wire Contracts (implemented in `infra/workers/`)
 
-- [ ] Tier 2 signaling message contract (WebRTC SDP/ICE relay via Worker — see `infra/README.md`).
-- [ ] Tier 3 relay packet format + "active only while viewer is open" semantics.
+### 9.1 Tier 2 — WebRTC signaling (`infra/workers/webrtc-signaling/`)
+
+- Route: `GET /v1/rooms/:roomId/ws?role=host|viewer` — WebSocket upgrade required (else `426`); unknown routes → `404`.
+- `roomId` must match `^[a-zA-Z0-9_-]{8,64}$` (else `400`); `role` must be exactly `host` or `viewer` (else `400`).
+- Room model: ephemeral, in-memory only — max **2 participants** (one `host`, one `viewer`), **5-minute idle TTL** (sliding: refreshed by each valid message). Duplicate role or third participant → HTTP `409` (or WebSocket close code `4003`).
+- Message envelope: JSON **text** frames, max **16 KB** (larger → close `1009`). Allowed `type` values strictly `offer`, `answer`, `ice_candidate`, `ping` (malformed JSON or any other type → close `1003`). Valid messages are forwarded **verbatim to the other peer only**.
+- Client message shape (`SignalingMessage` in `ArgusShared/Sync/SignalingClient.swift`):
+  `{ "type": "offer"|"answer"|"ice_candidate"|"ping", "sdp": String?, "candidate": String?, "sdpMid": String?, "sdpMLineIndex": Int32? }`.
+- The worker inspects only `type` + size and never writes SDP/ICE or telemetry to `state.storage` — the DataChannel stays end-to-end encrypted host↔viewer.
+
+### 9.2 Tier 3 — Pro stateless relay (`infra/workers/pro-relay/`)
+
+- Route: `GET /v1/relay/:sessionId/ws?role=host|viewer` — WebSocket upgrade required (else `426`); unknown routes → `404`.
+- `sessionId` must match `^[a-zA-Z0-9_-]{8,64}$` (else `400`); `role` must be exactly `host` or `viewer` (else `400`).
+- Auth: `Authorization: Bearer <token>` verified in **constant time** against `env.PRO_RELAY_TOKEN` (missing/invalid → `401`; fails closed when unconfigured). The `verifyProToken(request, env)` seam is the swap point for a Lemon Squeezy / Paddle license check.
+- Relay model: one `host` + one `viewer` socket per session (duplicate role → `409` / close `4003`). Frames are **opaque** (end-to-end encrypted sync-v1 payloads), max **64 KB** (larger → close `1009`), forwarded **verbatim in both directions only while both sockets are open**; otherwise dropped silently.
+- Teardown: when either peer disconnects, the other socket is closed immediately (`1000`) and all in-memory references are cleared — "active only while a viewer is open". **Zero** `state.storage` calls anywhere in the relay class.
+- Client framing: sync-v1 `SyncFrame` JSON sent as WebSocket **text** messages (`ProRelayClient` in `ArgusShared/Sync/ProRelayClient.swift`; same 64 KB limit enforced client-side on send).
+
+### 9.3 Open TODO Checklist
+
 - [ ] Security review pass before flipping Host Mode from default-off.
+- [ ] Tier 2 abuse limits (rooms/hour) without storing IPs persistently.
+- [ ] Swap `verifyProToken` for a real Lemon Squeezy / Paddle license check before launching Tier 3.

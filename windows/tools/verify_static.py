@@ -10,13 +10,18 @@ Authored on a macOS host without the .NET SDK, this script stands in for
      paths;
   3. every x:Class in XAML matches its code-behind namespace + class;
   4. MetricsStore.cs embeds every table and column of shared/schema/v1.sql;
-  5. nothing outside windows/ and docs/adr/0005-windows-stack.md was modified.
+  5. scope: with uncommitted changes, every windows/ change is attributed to
+     the scaffold task; on a clean checkout (or with --ci), the scaffold is
+     verified to be *committed* via `git ls-files` instead.
 
-Usage: python3 windows/tools/verify_static.py   (from the repo root)
+Usage:
+  python3 windows/tools/verify_static.py          # local working-tree mode
+  python3 windows/tools/verify_static.py --ci     # CI / clean-checkout mode
 """
 
 from __future__ import annotations
 
+import argparse
 import re
 import subprocess
 import sys
@@ -200,18 +205,19 @@ def check_schema_parity() -> None:
     check("'v1-baseline'" in store_source, "MetricsStore seeds the v1-baseline migration row")
 
 
-def check_repo_scope() -> None:
-    """[5] Every change made by THIS task is inside the allowed scope.
+def check_repo_scope(ci_mode: bool) -> None:
+    """[5] Scope check, in whichever mode the tree supports.
 
-    Attribution: before this task the working tree had no changes under
-    windows/ (the directory held only README.md), and every file this task
-    wrote lives under windows/ or at docs/adr/0005-windows-stack.md. Changed
-    paths outside that footprint are therefore *external* (e.g. concurrent
-    work in another tree area) and are reported as warnings, not failures —
-    git cannot attribute authorship, so the check proves this task's own
-    footprint instead of the whole tree's cleanliness.
+    Two mutually exclusive modes:
+    * **Clean tree** (`--ci`, or a locally clean checkout): the working tree
+      carries no uncommitted changes, so "attribute changes to this task" is
+      meaningless. Instead verify that the expected scaffold paths are
+      *tracked in git* via `git ls-files windows/` — on CI this proves the
+      scaffold is committed rather than an untracked leftover.
+    * **Dirty tree** (local, no `--ci`): keep the task-scope attribution —
+      every changed path under windows/ belongs to the scaffold task; paths
+      outside it are reported as external (concurrent) work, not failures.
     """
-    print("[5] Only windows/ and docs/adr/0005-windows-stack.md were modified by this task")
     result = subprocess.run(
         ["git", "status", "--porcelain"],
         cwd=REPO_ROOT,
@@ -219,6 +225,43 @@ def check_repo_scope() -> None:
         text=True,
         check=True,
     )
+    has_uncommitted = bool(result.stdout.strip())
+
+    if ci_mode or not has_uncommitted:
+        print("[5] Windows scaffold is committed to git (clean-tree / CI mode)")
+        tracked = subprocess.run(
+            ["git", "ls-files", "windows/"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        tracked_paths = {
+            line.strip().strip('"')
+            for line in tracked.splitlines()
+            if line.strip()
+        }
+
+        check(
+            "windows/Argus.sln" in tracked_paths,
+            "windows/Argus.sln is tracked in git",
+        )
+        expected_prefixes = (
+            "windows/src/Argus.Core/",
+            "windows/src/Argus.App/",
+            "windows/src/Argus.SensorService/",
+            "windows/tests/Argus.Core.Tests/",
+        )
+        for prefix in expected_prefixes:
+            has_any = any(path.startswith(prefix) for path in tracked_paths)
+            check(
+                has_any,
+                f"at least one tracked file under {prefix}",
+                "run `git add windows/` and commit the scaffold",
+            )
+        return
+
+    print("[5] Only windows/ and docs/adr/0005-windows-stack.md were modified by this task")
     task_paths: list[tuple[str, str]] = []
     external_paths: list[str] = []
     for line in result.stdout.splitlines():
@@ -253,7 +296,20 @@ def check_repo_scope() -> None:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Static verification for the Argus Windows scaffold."
+    )
+    parser.add_argument(
+        "--ci",
+        action="store_true",
+        help="CI / clean-checkout mode: verify the scaffold is committed via git ls-files "
+             "instead of attributing uncommitted working-tree changes.",
+    )
+    args = parser.parse_args()
+
     print(f"Argus Windows static verification — repo: {REPO_ROOT}")
+    if args.ci:
+        print("mode: --ci (clean-tree scaffold verification)")
     print()
     check_xml_well_formed()
     print()
@@ -263,7 +319,7 @@ def main() -> int:
     print()
     check_schema_parity()
     print()
-    check_repo_scope()
+    check_repo_scope(ci_mode=args.ci)
     print()
     if failures:
         print(f"RESULT: {len(failures)} failure(s) out of {checks} checks")

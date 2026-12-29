@@ -68,18 +68,22 @@ public enum MetricsExporter {
     ///       "host": { "platform": …, "argus_version": … }, "samples": [...] }
     ///
     /// `samples` uses the exact same per-snapshot encoding as `json(from:)`.
+    ///
+    /// `generatedAt` defaults to "now"; pass an explicit date for deterministic
+    /// exports (the golden fixtures pin it).
     public static func exportEnvelopeJSON(
         snapshots: [SystemSnapshot],
         tier: MetricsStore.ExportTier,
         windowStart: Date,
         windowEnd: Date,
         platform: String = "macos",
-        argusVersion: String = "0.1.0"
+        argusVersion: String = "0.1.0",
+        generatedAt: Date = Date()
     ) throws -> Data {
         let envelope = Envelope(
             spec: "argus-export",
             version: 1,
-            generatedAt: Date(),
+            generatedAt: generatedAt,
             tier: tier.rawValue,
             window: .init(start: windowStart, end: windowEnd),
             host: .init(platform: platform, argusVersion: argusVersion),

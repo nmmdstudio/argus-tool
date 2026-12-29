@@ -11,6 +11,7 @@ struct DashboardView: View {
     enum Section: String, CaseIterable, Identifiable {
         case overview = "Overview"
         case hardware = "Hardware"
+        case benchmarks = "Benchmarks"
         case ports = "Ports"
         case updates = "Updates"
         case fleet = "Fleet"
@@ -22,6 +23,7 @@ struct DashboardView: View {
             switch self {
             case .overview: "chart.xyaxis.line"
             case .hardware: "cpu"
+            case .benchmarks: "chart.bar.xaxis"
             case .ports: "network.badge.shield.half.filled"
             case .updates: "arrow.triangle.2.circlepath"
             case .fleet: "server.rack"
@@ -65,6 +67,8 @@ struct DashboardView: View {
                         overviewContent
                     case .hardware:
                         hardwareContent
+                    case .benchmarks:
+                        BenchmarksView(runtime: runtime)
                     case .ports:
                         portsContent
                     case .updates:
@@ -281,6 +285,25 @@ struct DashboardView: View {
                 )
             }
         } else {
+            if let trend = runtime.trendSummary {
+                ArgusContentCard(padding: 14) {
+                    HStack(spacing: 18) {
+                        Label("Trend (\(trend.windowLabel))", systemImage: "chart.line.uptrend.xyaxis")
+                            .font(.subheadline.weight(.semibold))
+                        Text("CPU Avg \(String(format: "%.1f%%", trend.cpuAvg))")
+                            .font(.caption.monospacedDigit())
+                        Text("Peak \(String(format: "%.1f%%", trend.cpuMax))")
+                            .font(.caption.monospacedDigit())
+                        Text(String(format: "Slope %+.2f%%/hr", trend.cpuSlopePerHour))
+                            .font(.caption.monospacedDigit().weight(.medium))
+                            .foregroundStyle(trend.cpuSlopePerHour > 0.5 ? .orange : (trend.cpuSlopePerHour < -0.5 ? .green : .secondary))
+                        Spacer()
+                        Text("Peak RAM \(TelemetryFormat.gigabytes(trend.memoryPeakBytes))")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
             ChartCard(title: "CPU & Memory Utilization (%) — \(runtime.selectedRange.rawValue)") {
                 Chart(runtime.historyPoints) { point in
                     let memPct = point.memoryTotalBytes > 0
@@ -699,6 +722,10 @@ struct DashboardView: View {
 struct SettingsContentView: View {
     @Bindable var runtime: AppRuntime
     @State private var licenseKeyInput: String = ""
+    @State private var analyticsEndpointInput: String = ""
+    @State private var signalingEndpointInput: String = ""
+    @State private var proRelayEndpointInput: String = ""
+    @State private var loadedEndpoints: Bool = false
 
     var body: some View {
         ScrollView {
@@ -816,6 +843,44 @@ struct SettingsContentView: View {
                             }
                         }
                     }
+                }
+
+                ArgusContentCard(padding: 18) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Cloud & Remote Endpoints (Optional)")
+                            .font(.headline)
+                        TextField("Analytics Ping URL (https://…)", text: $analyticsEndpointInput)
+                            .textFieldStyle(.roundedBorder)
+                        TextField("Tier 2 Signaling URL (wss://…)", text: $signalingEndpointInput)
+                            .textFieldStyle(.roundedBorder)
+                        TextField("Tier 3 Pro Relay URL (wss://…)", text: $proRelayEndpointInput)
+                            .textFieldStyle(.roundedBorder)
+                        HStack(spacing: 10) {
+                            Button("Save Endpoints") {
+                                runtime.saveRemoteEndpoints(
+                                    analytics: analyticsEndpointInput,
+                                    signaling: signalingEndpointInput,
+                                    relay: proRelayEndpointInput
+                                )
+                            }
+                            .argusGlassButtonStyle(prominent: false)
+                            if let msg = runtime.endpointsMessage {
+                                Text(msg)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Text("Leave blank to stay completely offline/LAN-only. Only HTTPS/WSS URLs are allowed (HTTP/WS allowed on localhost for development).")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .onAppear {
+                    guard !loadedEndpoints else { return }
+                    loadedEndpoints = true
+                    analyticsEndpointInput = runtime.remoteEndpoints.analyticsPingURL?.absoluteString ?? ""
+                    signalingEndpointInput = runtime.remoteEndpoints.signalingBaseURL?.absoluteString ?? ""
+                    proRelayEndpointInput = runtime.remoteEndpoints.proRelayBaseURL?.absoluteString ?? ""
                 }
 
                 ArgusContentCard(padding: 18) {
