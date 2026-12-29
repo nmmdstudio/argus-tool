@@ -83,9 +83,10 @@ struct QuickPopoverView: View {
                     )
                     ArgusMetric(
                         label: "AI",
-                        value: "—",
+                        value: runtime.localAISnapshot?.primaryDecodeTokPerSec.map { String(format: "%.1f", $0) } ?? "—",
                         unit: "tok/s",
-                        detail: "Milestone 9"
+                        detail: runtime.localAISnapshot?.engines.first(where: { $0.isReachable })?.engine.rawValue ?? "No engine active",
+                        hue: ArgusTheme.gpu
                     )
                 }
             }

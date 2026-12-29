@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Argus.App.Views.LocalAIPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    NavigationCacheMode="Disabled">
+
+    <!--
+      Local AI (SYSTEM.md §8): engine list + live tok/s land with the localai
+      module. Clean placeholder — one sentence what this is + one action
+      (empty state, SYSTEM.md §4: no illustration, no "Oops", no emoji).
+    -->
+    <ScrollViewer Padding="16,12,16,16">
+        <StackPanel Spacing="8">
+            <Border Style="{StaticResource ArgusCard}">
+                <StackPanel Spacing="8">
+                    <TextBlock Style="{StaticResource ArgusTitleStyle}" Text="Local AI" />
+                    <Border Style="{StaticResource ArgusNeutralTag}">
+                        <TextBlock Style="{StaticResource ArgusMetaStyle}" Text="localai module" />
+                    </Border>
+                    <TextBlock Style="{StaticResource ArgusBodyStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextWrapping="Wrap"
+                               Text="Live decode and prefill tok/s, TTFT, resident models and bottleneck lines for Ollama, llama.cpp, LM Studio and vLLM land with the local AI module." />
+                    <Button Content="Run speed test"
+                            IsEnabled="False"
+                            ToolTipService.ToolTip="Arrives with the localai module" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

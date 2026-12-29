@@ -124,6 +124,8 @@ public struct PortEntry: Identifiable, Sendable, Equatable, Codable {
     /// Project label resolved from the process working directory (ADR-004),
     /// e.g. "argus-tool" from the nearest `.git`.
     public var project: String?
+    /// Active git branch resolved from `.git/HEAD` without spawning a subprocess.
+    public var gitBranch: String?
 
     public var id: String {
         "\(transport.rawValue):\(port):\(pid)"
@@ -134,12 +136,14 @@ public struct PortEntry: Identifiable, Sendable, Equatable, Codable {
         transport: Transport,
         pid: Int32,
         processName: String,
-        project: String? = nil
+        project: String? = nil,
+        gitBranch: String? = nil
     ) {
         self.port = port
         self.transport = transport
         self.pid = pid
         self.processName = processName
         self.project = project
+        self.gitBranch = gitBranch
     }
 }

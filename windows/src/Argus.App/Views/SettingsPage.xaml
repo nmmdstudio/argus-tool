@@ -10,31 +10,41 @@
     NavigationCacheMode="Disabled">
 
     <!--
-      Settings (DESIGN.md §1.3 permission.ro / analytics disclosure): boxed
-      sections in solid cards; every control is a system Fluent control.
+      Settings: boxed sections in solid cards; every control is a native
+      Fluent control. Density (SYSTEM.md §6): Calm is the default; Dense
+      packs rows without changing type sizes.
     -->
     <ScrollViewer Padding="16,12,16,16">
         <StackPanel Spacing="8">
             <Border Style="{StaticResource ArgusCard}">
                 <StackPanel Spacing="8">
-                    <TextBlock FontSize="16" FontWeight="SemiBold" Text="General" />
+                    <TextBlock Style="{StaticResource ArgusTitleStyle}" Text="General" />
                     <ToggleSwitch x:Name="LaunchAtLoginToggle"
                                   Header="Launch at sign-in"
                                   OnContent="Argus starts with Windows"
                                   OffContent="Manual start"
                                   Toggled="OnLaunchAtLoginToggled" />
+                    <RadioButtons x:Name="DensitySelector"
+                                  Header="Density"
+                                  SelectionChanged="OnDensitySelectionChanged">
+                        <x:String>Calm</x:String>
+                        <x:String>Dense</x:String>
+                    </RadioButtons>
+                    <TextBlock Style="{StaticResource ArgusLabelStyle}"
+                               Text="Dense packs more rows into the same space. Type sizes never change." />
                 </StackPanel>
             </Border>
 
             <Border Style="{StaticResource ArgusCard}">
                 <StackPanel Spacing="8">
-                    <TextBlock FontSize="16" FontWeight="SemiBold" Text="Privacy" />
+                    <TextBlock Style="{StaticResource ArgusTitleStyle}" Text="Privacy" />
                     <ToggleSwitch x:Name="AnalyticsToggle"
                                   Header="Anonymous active-device ping"
                                   OnContent="Opt out — nothing is sent"
                                   OffContent="Send the daily install heartbeat"
                                   Toggled="OnAnalyticsToggled" />
-                    <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    <TextBlock Style="{StaticResource ArgusBodyStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                TextWrapping="Wrap"
                                Text="The ping is { install_id, platform } and nothing else — no usage telemetry, no crash dumps, no hardware profiles, no IP addresses. The install id is a random UUID kept only for deduplication; opting out never deletes it, and no ping is ever attempted while opted out." />
                 </StackPanel>
@@ -42,18 +52,18 @@
 
             <Border Style="{StaticResource ArgusCard}">
                 <StackPanel Spacing="8">
-                    <TextBlock FontSize="16" FontWeight="SemiBold" Text="Storage" />
-                    <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    <TextBlock Style="{StaticResource ArgusTitleStyle}" Text="Storage" />
+                    <TextBlock Style="{StaticResource ArgusBodyStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                TextWrapping="Wrap"
                                Text="Telemetry lives in a local SQLite database (WAL mode) at %LOCALAPPDATA%\Argus\metrics.sqlite: raw samples for 24 hours, rollups for 30 days. Nothing ever leaves the machine unless Host Mode is on." />
-                    <TextBlock Typography.NumeralAlignment="Tabular"
-                               FontSize="13"
+                    <TextBlock Style="{StaticResource ArgusBodyStyle}"
                                Text="{x:Bind app:TelemetryFormat.StatsText(Runtime.StoreStats), Mode=OneWay}" />
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <Button Content="Export CSV" Click="OnExportCsvClicked" />
                         <Button Content="Export JSON" Click="OnExportJsonClicked" />
                     </StackPanel>
-                    <TextBlock FontSize="12"
+                    <TextBlock Style="{StaticResource ArgusLabelStyle}"
                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                TextWrapping="Wrap"
                                Text="Exports follow the shared export-v1 contract — identical columns and envelope on macOS and Windows, so analysis scripts work unchanged." />
@@ -66,8 +76,8 @@
                      Title="Storage"
                      Message="{x:Bind Runtime.StoreError, Mode=OneWay}" />
 
-            <TextBlock Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                       FontSize="12"
+            <TextBlock Style="{StaticResource ArgusLabelStyle}"
+                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                        Text="{x:Bind app:TelemetryFormat.AboutText(), Mode=OneTime}" />
         </StackPanel>
     </ScrollViewer>

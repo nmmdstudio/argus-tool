@@ -270,6 +270,63 @@ struct PortMonitorTests {
         let devServer = PortMonitor.evaluateTermination(pid: 202, processName: "node", ownerUID: 501, currentUID: 501, selfPID: 999)
         #expect(devServer == .allowed)
     }
+
+    @Test func resolvesGitBranchDetachedAndWorktree() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("argus-git-\(UUID().uuidString)")
+        let nested = root.appendingPathComponent("repo/src/app")
+        try fm.createDirectory(at: nested, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let dotGit = root.appendingPathComponent("repo/.git")
+        try fm.createDirectory(at: dotGit, withIntermediateDirectories: true)
+        try "ref: refs/heads/feat/ports-branch\n".write(
+            to: dotGit.appendingPathComponent("HEAD"),
+            atomically: true,
+            encoding: .utf8
+        )
+        #expect(PortMonitor.resolveGitBranch(fromDirectory: nested.path, fileManager: fm) == "feat/ports-branch")
+
+        // Detached HEAD returns 7-char SHA.
+        try "abcdef1234567890abcdef1234567890abcdef12\n".write(
+            to: dotGit.appendingPathComponent("HEAD"),
+            atomically: true,
+            encoding: .utf8
+        )
+        #expect(PortMonitor.resolveGitBranch(fromDirectory: nested.path, fileManager: fm) == "abcdef1")
+
+        // Worktree `.git` file pointing to external gitdir.
+        let wtRepo = root.appendingPathComponent("worktree/sub")
+        let wtGitDir = root.appendingPathComponent("actual-gitdir")
+        try fm.createDirectory(at: wtRepo, withIntermediateDirectories: true)
+        try fm.createDirectory(at: wtGitDir, withIntermediateDirectories: true)
+        try "gitdir: \(wtGitDir.path)\n".write(
+            to: root.appendingPathComponent("worktree/.git"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try "ref: refs/heads/main\n".write(
+            to: wtGitDir.appendingPathComponent("HEAD"),
+            atomically: true,
+            encoding: .utf8
+        )
+        #expect(PortMonitor.resolveGitBranch(fromDirectory: wtRepo.path, fileManager: fm) == "main")
+    }
+
+    @Test func detectsConflictingPortsAndOrdersDescendantsPostOrder() {
+        let entries = [
+            PortEntry(port: 3000, transport: .tcp, pid: 100, processName: "node"),
+            PortEntry(port: 3000, transport: .tcp, pid: 200, processName: "next-server"),
+            PortEntry(port: 5432, transport: .tcp, pid: 300, processName: "postgres"),
+            PortEntry(port: 5432, transport: .udp, pid: 301, processName: "postgres-udp"),
+        ]
+        #expect(PortMonitor.conflictingPorts(in: entries) == [3000])
+
+        // Tree: 10 -> [20, 30], 20 -> [40], cycle 40 -> 10 ignored safely.
+        let parentMap: [Int32: Int32] = [20: 10, 30: 10, 40: 20, 10: 40]
+        let order = PortMonitor.descendantPIDs(of: 10, parentByPID: parentMap)
+        #expect(order == [40, 20, 30])
+    }
 }
 
 @Suite

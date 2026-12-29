@@ -1,15 +1,19 @@
-"""SQLite telemetry store — the exact ``shared/schema/v1.sql`` schema on stdlib sqlite3.
+"""SQLite telemetry store — the exact ``shared/schema/v1.sql`` + ``v2.sql``
+schemas on stdlib sqlite3.
 
 Mirrors the Swift ``ArgusCore`` ``MetricsStore`` (ADR-0003) byte-for-byte in
 behaviour: WAL mode, single-writer batched inserts, 1m/15m min-avg-max
 rollups, 24h raw / 30d rollup retention with incremental vacuum, and the same
-``availability_mask`` bits and pressure mappings.
+``availability_mask`` bits and pressure mappings. v2 adds the workstation
+module tables (ADR-0007): ``module_samples`` and ``events`` plus their
+queries, applied idempotently on open for both fresh and upgraded databases.
 """
 from __future__ import annotations
 
 import os
 import sqlite3
 import time
+import uuid
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +28,11 @@ from argus_linux.models import (
     NpuMetrics,
     SystemSnapshot,
     ThermalReading,
+)
+from argus_linux.modules import (
+    ModuleMetricValue,
+    ModuleSnapshot,
+    WorkstationEvent,
 )
 
 # -- availability_mask bits (v1.sql provenance contract) ---------------------
@@ -111,6 +120,32 @@ CREATE TABLE IF NOT EXISTS app_config (
 );
 
 CREATE INDEX IF NOT EXISTS idx_raw_samples_ts ON raw_samples (ts_millis);
+"""
+
+# Canonical v2 DDL — mirrors shared/schema/v2.sql; keep both in sync.
+# Additive-only on top of v1: re-running is a no-op (IF NOT EXISTS), so it is
+# applied on every open for fresh and upgraded databases alike.
+SCHEMA_V2_SQL = """
+CREATE TABLE IF NOT EXISTS module_samples (
+    id          INTEGER PRIMARY KEY,
+    module      TEXT    NOT NULL,
+    ts_millis   INTEGER NOT NULL,
+    key         TEXT    NOT NULL,
+    value_num   REAL,
+    value_text  TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_module_samples_mod_ts ON module_samples (module, ts_millis);
+
+CREATE TABLE IF NOT EXISTS events (
+    id          INTEGER PRIMARY KEY,
+    ts_millis   INTEGER NOT NULL,
+    module      TEXT    NOT NULL,
+    kind        TEXT    NOT NULL,
+    text        TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_events_ts ON events (ts_millis);
 """
 
 _INSERT_RAW_SQL = """
@@ -248,6 +283,21 @@ def _availability_mask(snapshot: SystemSnapshot) -> int:
     return mask
 
 
+def _metric_value_from_columns(value_num, value_text) -> Optional[ModuleMetricValue]:
+    """``value_num`` wins; a ``value_text`` of exactly "true"/"false" decodes
+    as a bool (v2.sql stores booleans as text), anything else as text. Both
+    NULL has no representable value — callers skip such rows."""
+    if value_num is not None:
+        return ModuleMetricValue.of_number(float(value_num))
+    if value_text is None:
+        return None
+    if value_text == "true":
+        return ModuleMetricValue.of_bool(True)
+    if value_text == "false":
+        return ModuleMetricValue.of_bool(False)
+    return ModuleMetricValue.of_text(str(value_text))
+
+
 def _snapshot_row(snapshot: SystemSnapshot) -> Tuple:
     cpu_temp, gpu_temp = _thermal_columns(snapshot.thermal)
     return (
@@ -295,6 +345,20 @@ class StoreStats:
     database_path: str
 
 
+@dataclass(frozen=True)
+class ModuleSampleRow:
+    """One ``module_samples`` row (v2.sql): a single metric of one module at
+    one tick. Decoding collapses the schema's storage ambiguity: a stored
+    ``value_text`` of exactly "true"/"false" reads back as a bool value —
+    bool and text metrics share ``value_text`` per the v2.sql mapping.
+    """
+
+    module_id: str
+    timestamp_ms: int
+    key: str
+    value: ModuleMetricValue
+
+
 class MetricsStore:
     """Buffered, single-writer SQLite persistence for telemetry (ADR-0003).
 
@@ -320,6 +384,12 @@ class MetricsStore:
         self._conn.execute(
             "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at_millis) "
             "VALUES (1, 'v1-baseline', ?)",
+            (int(time.time() * 1000),),
+        )
+        self._conn.executescript(SCHEMA_V2_SQL)
+        self._conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at_millis) "
+            "VALUES (2, 'v2-workstation-modules', ?)",
             (int(time.time() * 1000),),
         )
 
@@ -532,6 +602,100 @@ class MetricsStore:
             "VALUES (?, ?, ?)",
             (key, value, int(time.time() * 1000)),
         )
+
+    # -- module samples & events (v2 — ADR-0007) ---------------------------------
+
+    def record_module_snapshot(self, snapshot: ModuleSnapshot) -> None:
+        """Insert one ``module_samples`` row per metric key in one transaction.
+
+        ``number`` metrics land in ``value_num``; ``text`` and ``bool``
+        ("true"/"false") land in ``value_text`` (v2.sql mapping). An empty
+        metrics dict is a no-op.
+        """
+        ts_millis = _to_epoch_ms(snapshot.timestamp)
+        rows = []
+        for key in sorted(snapshot.metrics):
+            value = snapshot.metrics[key]
+            if value.kind == "number" and value.number is not None:
+                rows.append((snapshot.module_id, ts_millis, key, float(value.number), None))
+            elif value.kind == "bool" and value.boolean is not None:
+                rows.append(
+                    (snapshot.module_id, ts_millis, key, None, "true" if value.boolean else "false")
+                )
+            elif value.text is not None:
+                rows.append((snapshot.module_id, ts_millis, key, None, str(value.text)))
+        if not rows:
+            return
+        try:
+            self._conn.execute("BEGIN IMMEDIATE")
+            self._conn.executemany(
+                "INSERT INTO module_samples (module, ts_millis, key, value_num, value_text) "
+                "VALUES (?, ?, ?, ?, ?)",
+                rows,
+            )
+            self._conn.execute("COMMIT")
+        except BaseException:
+            try:
+                self._conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
+
+    def query_module_samples(
+        self, module_id: str, since_ms: int, until_ms: int
+    ) -> List[ModuleSampleRow]:
+        """Reconstruct metric rows for one module over ``[since, until]``,
+        ascending by time then key. Rows with both value columns NULL (never
+        written by this store) are skipped defensively."""
+        rows = self._conn.execute(
+            "SELECT ts_millis, key, value_num, value_text FROM module_samples "
+            "WHERE module = ? AND ts_millis >= ? AND ts_millis <= ? "
+            "ORDER BY ts_millis ASC, key ASC",
+            (str(module_id), int(since_ms), int(until_ms)),
+        ).fetchall()
+        samples = []
+        for row in rows:
+            value = _metric_value_from_columns(row[2], row[3])
+            if value is None:
+                continue
+            samples.append(
+                ModuleSampleRow(
+                    module_id=str(module_id),
+                    timestamp_ms=int(row[0]),
+                    key=str(row[1]),
+                    value=value,
+                )
+            )
+        return samples
+
+    def record_event(self, event: WorkstationEvent) -> None:
+        """Insert one ``events`` row. The event's ``id`` is not persisted —
+        the table has no UUID column (v2.sql); ``query_events`` re-derives
+        identity from the rowid."""
+        self._conn.execute(
+            "INSERT INTO events (ts_millis, module, kind, text) VALUES (?, ?, ?, ?)",
+            (_to_epoch_ms(event.timestamp), event.module_id, event.kind, event.text),
+        )
+
+    def query_events(self, limit: int = 50) -> List[WorkstationEvent]:
+        """Latest events, newest first (ties: later insert first). Row
+        identity is re-derived from the rowid as a stable UUID, so repeated
+        queries return identical ids."""
+        rows = self._conn.execute(
+            "SELECT id, ts_millis, module, kind, text FROM events "
+            "ORDER BY ts_millis DESC, id DESC LIMIT ?",
+            (int(limit),),
+        ).fetchall()
+        return [
+            WorkstationEvent(
+                id=uuid.UUID(int=int(row[0])),
+                timestamp=_from_epoch_ms(int(row[1])),
+                module_id=str(row[2]),
+                kind=str(row[3]),
+                text=str(row[4]),
+            )
+            for row in rows
+        ]
 
     # -- stats -------------------------------------------------------------------------
 

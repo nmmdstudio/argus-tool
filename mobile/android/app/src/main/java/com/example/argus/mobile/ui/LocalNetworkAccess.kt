@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.argus.mobile.ui.theme.ArgusShapes
+import com.example.argus.mobile.ui.theme.ArgusSpacing
 
 /**
  * Local network access. From Android 17 (API 37), an app that targets API 37 cannot browse
@@ -50,7 +51,7 @@ fun LocalNetworkNotice(access: RuntimePermissionState, body: String, modifier: M
         shape = ArgusShapes.statusCard,
         modifier = modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(ArgusSpacing.sm)) {
             Text("Local network access needed", style = MaterialTheme.typography.titleMedium)
             Text(
                 if (access.canAskAgain) {
@@ -61,7 +62,7 @@ fun LocalNetworkNotice(access: RuntimePermissionState, body: String, modifier: M
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(ArgusSpacing.xs))
             FilledTonalButton(onClick = access.request) {
                 Text(if (access.canAskAgain) "Allow access" else "Open settings")
             }

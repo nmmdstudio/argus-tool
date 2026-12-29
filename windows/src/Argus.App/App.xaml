@@ -2,62 +2,18 @@
 <Application
     x:Class="Argus.App.App"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:local="using:Argus.App">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+                <!--
+                  Every Argus token (metric hues, typography, card, tag) lives
+                  in Themes/Argus.xaml — the one theme file per platform
+                  (SYSTEM.md §7). Nothing style-related is defined inline.
+                -->
+                <ResourceDictionary Source="ms-appx:///Themes/Argus.xaml" />
             </ResourceDictionary.MergedDictionaries>
-
-            <!--
-              Semantic colour roles (DESIGN.md §1.3): views reference these by
-              name only; raw hex values live here and nowhere else. System roles
-              (success/caution/critical/accent/secondary) resolve through
-              ThemeResource so Light, Dark and High Contrast all work.
-            -->
-            <ResourceDictionary.ThemeDictionaries>
-                <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="ArgusNetworkDownloadBrush" Color="#0F6B6E" />
-                    <SolidColorBrush x:Key="ArgusNetworkUploadBrush" Color="#3A4E9F" />
-                    <SolidColorBrush x:Key="ArgusRouteTailscaleBrush" Color="#6B4FBB" />
-                </ResourceDictionary>
-                <ResourceDictionary x:Key="Dark">
-                    <SolidColorBrush x:Key="ArgusNetworkDownloadBrush" Color="#4FD8C4" />
-                    <SolidColorBrush x:Key="ArgusNetworkUploadBrush" Color="#8C9EFF" />
-                    <SolidColorBrush x:Key="ArgusRouteTailscaleBrush" Color="#B4A0FF" />
-                </ResourceDictionary>
-                <ResourceDictionary x:Key="HighContrast">
-                    <SolidColorBrush x:Key="ArgusNetworkDownloadBrush" Color="{ThemeResource SystemColorHighlightColor}" />
-                    <SolidColorBrush x:Key="ArgusNetworkUploadBrush" Color="{ThemeResource SystemColorHottrackColor}" />
-                    <SolidColorBrush x:Key="ArgusRouteTailscaleBrush" Color="{ThemeResource SystemColorHighlightColor}" />
-                </ResourceDictionary>
-            </ResourceDictionary.ThemeDictionaries>
-
-            <!--
-              Fluent 2 card style (DESIGN.md §3.1): layered cards with the
-              system card fill/stroke, 8px corners, and no custom shadows.
-            -->
-            <Style x:Key="ArgusCard" TargetType="Border">
-                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
-                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
-                <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="8" />
-                <Setter Property="Padding" Value="16" />
-            </Style>
-
-            <!-- Live metric value: tabular digits so updates do not jitter (DESIGN.md §1.2). -->
-            <Style x:Key="ArgusMetricValue" TargetType="TextBlock">
-                <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
-                <Setter Property="FontSize" Value="28" />
-                <Setter Property="FontWeight" Value="SemiBold" />
-                <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
-            </Style>
-
-            <Style x:Key="ArgusMetricLabel" TargetType="TextBlock">
-                <Setter Property="FontSize" Value="13" />
-                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
-            </Style>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

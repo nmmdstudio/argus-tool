@@ -12,7 +12,7 @@
     <!--
       Remote / Host: Tier-1 Host Mode (sync-v1). Read-only by default;
       remote stop is opt-in (§7). Permission is shown as text (RO / RW) —
-      colour is never the only signal (§1.3).
+      colour is never the only signal.
     -->
     <ScrollViewer Padding="16,12,16,16">
         <StackPanel Spacing="8">
@@ -28,7 +28,8 @@
                                       OnContent="Advertising to paired viewers"
                                       OffContent="Off — nothing leaves this machine"
                                       Toggled="OnHostModeToggled" />
-                        <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        <TextBlock Style="{StaticResource ArgusBodyStyle}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                    TextWrapping="Wrap"
                                    Text="Serves wss://&lt;this-host&gt;:48291/argus/v1 with a self-signed TLS identity. Viewers pair by scanning the QR payload below; the fingerprint pinned at pairing is the host's SHA-256 certificate fingerprint." />
                     </StackPanel>
@@ -36,11 +37,10 @@
 
                 <Border Grid.Column="1" Style="{StaticResource ArgusCard}">
                     <StackPanel Spacing="8" MinWidth="220">
-                        <TextBlock Style="{StaticResource ArgusMetricLabel}" Text="Viewers connected" />
-                        <TextBlock Style="{StaticResource ArgusMetricValue}"
-                                   Typography.NumeralAlignment="Tabular"
+                        <TextBlock Style="{StaticResource ArgusLabelStyle}" Text="Viewers connected" />
+                        <TextBlock Style="{StaticResource ArgusValueStyle}"
                                    Text="{x:Bind app:TelemetryFormat.Count(Runtime.ConnectedViewers), Mode=OneWay}" />
-                        <TextBlock Style="{StaticResource ArgusMetricLabel}"
+                        <TextBlock Style="{StaticResource ArgusLabelStyle}"
                                    Text="{x:Bind app:TelemetryFormat.PermissionText(Runtime.AllowRemoteStop), Mode=OneWay}" />
                     </StackPanel>
                 </Border>
@@ -48,16 +48,17 @@
 
             <Border Style="{StaticResource ArgusCard}">
                 <StackPanel Spacing="8">
-                    <TextBlock FontSize="16" FontWeight="SemiBold" Text="Pairing payload" />
-                    <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    <TextBlock Style="{StaticResource ArgusTitleStyle}" Text="Pairing payload" />
+                    <TextBlock Style="{StaticResource ArgusBodyStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                TextWrapping="Wrap"
                                Text="Encode this compact JSON as a QR code in the viewer app. It carries candidate host addresses (LAN first, then Tailscale), the port, the pinned fingerprint, the bearer token, and the permission." />
                     <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                             CornerRadius="4"
                             Padding="8">
                         <TextBlock x:Name="PairingText"
+                                   Style="{StaticResource ArgusMetaStyle}"
                                    IsTextSelectionEnabled="True"
-                                   FontFamily="Consolas"
                                    TextWrapping="Wrap"
                                    Text="{x:Bind Runtime.PairingJson, Mode=OneWay}" />
                     </Border>
@@ -75,7 +76,8 @@
                                   OnContent="Paired viewers may stop processes they can see"
                                   OffContent="Read-only pairing (RO) — safe default"
                                   Toggled="OnAllowStopToggled" />
-                    <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    <TextBlock Style="{StaticResource ArgusBodyStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                TextWrapping="Wrap"
                                Text="Even with RW, system and critical desktop processes always require a confirmation on this host, and the remote stop never executes arbitrary commands (sync-protocol-v1 §7)." />
                 </StackPanel>

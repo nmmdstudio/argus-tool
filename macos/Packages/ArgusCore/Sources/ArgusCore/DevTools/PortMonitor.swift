@@ -60,6 +60,8 @@ public struct PortMonitor: Sendable {
 
         var processNameCache: [Int32: String] = [:]
         var projectCache: [Int32: String?] = [:]
+        var branchCache: [Int32: String?] = [:]
+        var cwdCache: [Int32: String?] = [:]
 
         for index in 0..<min(pidCount, pids.count) {
             let pid = pids[index]
@@ -77,15 +79,35 @@ public struct PortMonitor: Sendable {
                 processName = resolved
             }
 
+            let cwd: String?
+            if let cached = cwdCache[pid] {
+                cwd = cached
+            } else {
+                let resolved = Self.workingDirectory(for: pid)
+                cwdCache[pid] = resolved
+                cwd = resolved
+            }
+
             let project: String?
             if let cached = projectCache[pid] {
                 project = cached
             } else {
-                let resolved = Self.workingDirectory(for: pid).flatMap {
+                let resolved = cwd.flatMap {
                     Self.resolveProjectName(fromDirectory: $0)
                 }
                 projectCache[pid] = resolved
                 project = resolved
+            }
+
+            let gitBranch: String?
+            if let cached = branchCache[pid] {
+                gitBranch = cached
+            } else {
+                let resolved = cwd.flatMap {
+                    Self.resolveGitBranch(fromDirectory: $0)
+                }
+                branchCache[pid] = resolved
+                gitBranch = resolved
             }
 
             for socket in sockets {
@@ -94,7 +116,8 @@ public struct PortMonitor: Sendable {
                     transport: socket.transport,
                     pid: pid,
                     processName: processName,
-                    project: project
+                    project: project,
+                    gitBranch: gitBranch
                 )
                 if seen.insert(entry.id).inserted {
                     entries.append(entry)
@@ -136,6 +159,186 @@ public struct PortMonitor: Sendable {
             current = parent
         }
         return nil
+    }
+
+    /// Walks up from `path` to find `.git/HEAD` (including worktree `gitdir:`
+    /// pointer files) and returns the branch name or 7-char detached SHA.
+    /// Reads files directly — zero subprocesses.
+    public static func resolveGitBranch(
+        fromDirectory path: String,
+        maxDepth: Int = 12,
+        fileManager: FileManager = .default
+    ) -> String? {
+        guard !path.isEmpty, path != "/" else { return nil }
+        var current = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+        for _ in 0..<maxDepth {
+            let currentPath = current.path
+            if currentPath == "/" { break }
+
+            let dotGit = current.appendingPathComponent(".git")
+            var isDir: ObjCBool = false
+            if fileManager.fileExists(atPath: dotGit.path, isDirectory: &isDir) {
+                let headURL: URL
+                if isDir.boolValue {
+                    headURL = dotGit.appendingPathComponent("HEAD")
+                } else if let content = try? String(contentsOf: dotGit, encoding: .utf8),
+                          let line = content.split(whereSeparator: \.isNewline).first,
+                          line.hasPrefix("gitdir:") {
+                    let raw = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces)
+                    let gitDir = raw.hasPrefix("/")
+                        ? URL(fileURLWithPath: raw, isDirectory: true)
+                        : current.appendingPathComponent(raw, isDirectory: true)
+                    headURL = gitDir.appendingPathComponent("HEAD")
+                } else {
+                    return nil
+                }
+
+                guard let headRaw = try? String(contentsOf: headURL, encoding: .utf8) else {
+                    return nil
+                }
+                return parseGitHEAD(headRaw)
+            }
+
+            let parent = current.deletingLastPathComponent()
+            if parent.path == currentPath { break }
+            current = parent
+        }
+        return nil
+    }
+
+    /// Parses the content of a `.git/HEAD` file into a branch name or 7-char SHA.
+    public static func parseGitHEAD(_ content: String) -> String? {
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let branchPrefix = "ref: refs/heads/"
+        if trimmed.hasPrefix(branchPrefix) {
+            let branch = String(trimmed.dropFirst(branchPrefix.count))
+            return branch.isEmpty ? nil : branch
+        }
+        let refPrefix = "ref: "
+        if trimmed.hasPrefix(refPrefix) {
+            let ref = String(trimmed.dropFirst(refPrefix.count))
+            return ref.isEmpty ? nil : ref
+        }
+        return String(trimmed.prefix(7))
+    }
+
+    /// Returns ports where more than one distinct PID is bound on the same `(port, transport)`.
+    public static func conflictingPorts(in entries: [PortEntry]) -> Set<UInt16> {
+        struct Key: Hashable {
+            let port: UInt16
+            let transport: PortEntry.Transport
+        }
+        var pidsByKey: [Key: Set<Int32>] = [:]
+        for entry in entries {
+            pidsByKey[Key(port: entry.port, transport: entry.transport), default: []].insert(entry.pid)
+        }
+        var conflicts = Set<UInt16>()
+        for (key, pids) in pidsByKey where pids.count > 1 {
+            conflicts.insert(key.port)
+        }
+        return conflicts
+    }
+
+    /// Returns descendant PIDs of `rootPID` in post-order (deepest children first)
+    /// so process trees can be signalled safely without orphaning grandchildren.
+    /// Guards against cycles in synthetic or racing parent maps.
+    public static func descendantPIDs(
+        of rootPID: Int32,
+        parentByPID: [Int32: Int32]
+    ) -> [Int32] {
+        var childrenByParent: [Int32: [Int32]] = [:]
+        for (pid, ppid) in parentByPID where pid != ppid {
+            childrenByParent[ppid, default: []].append(pid)
+        }
+        for key in childrenByParent.keys {
+            childrenByParent[key]?.sort()
+        }
+
+        var result: [Int32] = []
+        var visited: Set<Int32> = [rootPID]
+
+        func visit(_ pid: Int32) {
+            guard let children = childrenByParent[pid] else { return }
+            for child in children where visited.insert(child).inserted {
+                visit(child)
+                result.append(child)
+            }
+        }
+        visit(rootPID)
+        return result
+    }
+
+    /// Safely terminates `rootPID` and all its same-user descendants (children first).
+    /// Enforces `evaluateTermination` on the root AND every descendant before sending any signal.
+    public func terminateProcessTree(
+        rootPID: Int32,
+        processName: String,
+        allowConfirmedSystem: Bool = false
+    ) throws {
+        let rootOwner = Self.ownerUID(for: rootPID)
+        let rootDecision = Self.evaluateTermination(pid: rootPID, processName: processName, ownerUID: rootOwner)
+        switch rootDecision {
+        case let .blocked(reason):
+            throw TerminationError.blocked(reason)
+        case let .requiresConfirmation(reason):
+            guard allowConfirmedSystem else {
+                throw TerminationError.confirmationRequired(reason)
+            }
+        case .allowed:
+            break
+        }
+
+        let parentMap = Self.allParentPIDs()
+        let descendants = Self.descendantPIDs(of: rootPID, parentByPID: parentMap)
+
+        var safeDescendants: [Int32] = []
+        for childPID in descendants {
+            let childName = Self.processName(for: childPID)
+            let childOwner = Self.ownerUID(for: childPID)
+            let decision = Self.evaluateTermination(pid: childPID, processName: childName, ownerUID: childOwner)
+            switch decision {
+            case .allowed:
+                safeDescendants.append(childPID)
+            case .requiresConfirmation:
+                if allowConfirmedSystem {
+                    safeDescendants.append(childPID)
+                } else {
+                    throw TerminationError.confirmationRequired("\(childName) (PID \(childPID)) requires confirmation.")
+                }
+            case let .blocked(reason):
+                throw TerminationError.blocked(reason)
+            }
+        }
+
+        for childPID in safeDescendants {
+            _ = kill(childPID, SIGTERM)
+        }
+        if kill(rootPID, SIGTERM) != 0 {
+            throw TerminationError.signalFailed(errno)
+        }
+    }
+
+    private static func allParentPIDs() -> [Int32: Int32] {
+        let estimatedCount = max(Int(proc_listallpids(nil, 0)), 512)
+        var pids = [pid_t](repeating: 0, count: estimatedCount * 2)
+        let bytesReturned = pids.withUnsafeMutableBytes { buffer in
+            proc_listallpids(buffer.baseAddress, Int32(buffer.count))
+        }
+        guard bytesReturned > 0 else { return [:] }
+
+        let pidCount = min(Int(bytesReturned), pids.count)
+        var map: [Int32: Int32] = [:]
+        for index in 0..<pidCount {
+            let pid = pids[index]
+            guard pid > 0 else { continue }
+            var bsdInfo = proc_bsdinfo()
+            let size = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsdInfo, Int32(MemoryLayout<proc_bsdinfo>.stride))
+            if size == MemoryLayout<proc_bsdinfo>.stride {
+                map[pid] = Int32(bsdInfo.pbi_ppid)
+            }
+        }
+        return map
     }
 
     /// Evaluates whether terminating `pid` is allowed, requires confirmation, or is hard-blocked.

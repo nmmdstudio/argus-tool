@@ -133,6 +133,62 @@ final class ArgusAppDelegate: NSObject, NSApplicationDelegate {
             colorScheme: .dark,
             to: directory.appendingPathComponent("mac-popover-dark.png")
         )
+        render(
+            LocalAIView(runtime: runtime),
+            size: NSSize(width: 960, height: 720),
+            appearance: .aqua,
+            colorScheme: .light,
+            to: directory.appendingPathComponent("mac-localai-light.png")
+        )
+        render(
+            LocalAIView(runtime: runtime),
+            size: NSSize(width: 960, height: 720),
+            appearance: .darkAqua,
+            colorScheme: .dark,
+            to: directory.appendingPathComponent("mac-localai-dark.png")
+        )
+        render(
+            UsageView(runtime: runtime),
+            size: NSSize(width: 960, height: 720),
+            appearance: .aqua,
+            colorScheme: .light,
+            to: directory.appendingPathComponent("mac-usage-light.png")
+        )
+        render(
+            UsageView(runtime: runtime),
+            size: NSSize(width: 960, height: 720),
+            appearance: .darkAqua,
+            colorScheme: .dark,
+            to: directory.appendingPathComponent("mac-usage-dark.png")
+        )
+        render(
+            ContainersVMsView(runtime: runtime),
+            size: NSSize(width: 960, height: 720),
+            appearance: .aqua,
+            colorScheme: .light,
+            to: directory.appendingPathComponent("mac-containers-light.png")
+        )
+        render(
+            ContainersVMsView(runtime: runtime),
+            size: NSSize(width: 960, height: 720),
+            appearance: .darkAqua,
+            colorScheme: .dark,
+            to: directory.appendingPathComponent("mac-containers-dark.png")
+        )
+        render(
+            TailnetView(runtime: runtime),
+            size: NSSize(width: 960, height: 720),
+            appearance: .aqua,
+            colorScheme: .light,
+            to: directory.appendingPathComponent("mac-tailnet-light.png")
+        )
+        render(
+            TailnetView(runtime: runtime),
+            size: NSSize(width: 960, height: 720),
+            appearance: .darkAqua,
+            colorScheme: .dark,
+            to: directory.appendingPathComponent("mac-tailnet-dark.png")
+        )
 
         NSApp.terminate(nil)
     }

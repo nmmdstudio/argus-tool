@@ -1,17 +1,31 @@
 package com.example.argus.mobile.ui
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -21,6 +35,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.argus.mobile.ui.components.ArgusIcons
+import com.example.argus.mobile.ui.theme.ArgusSpacing
 import kotlin.reflect.KClass
 import kotlinx.serialization.Serializable
 
@@ -28,7 +43,13 @@ import kotlinx.serialization.Serializable
 data object FleetRoute
 
 @Serializable
-data object AboutRoute
+data object AiRoute
+
+@Serializable
+data object AlertsRoute
+
+@Serializable
+data object SettingsRoute
 
 @Serializable
 data class HostDetailRoute(val hostId: String)
@@ -40,17 +61,20 @@ private enum class TopLevelDestination(
     val routeClass: KClass<*>,
 ) {
     FLEET("Fleet", ArgusIcons.Host, FleetRoute, FleetRoute::class),
-    ABOUT("About", Icons.Outlined.Info, AboutRoute, AboutRoute::class),
+    AI("AI", ArgusIcons.Cpu, AiRoute, AiRoute::class),
+    ALERTS("Alerts", Icons.Outlined.Notifications, AlertsRoute, AlertsRoute::class),
+    SETTINGS("Settings", Icons.Outlined.Settings, SettingsRoute, SettingsRoute::class),
 }
 
 /** Window width from which the navigation rail replaces the bottom navigation bar. */
 private val MediumWidthLowerBound = 600.dp
 
 /**
- * App shell with adaptive navigation: a navigation bar in compact-width windows and a navigation
- * rail from medium width up (tablets, foldables, phones in landscape), where vertical space is
- * the scarcer dimension. The host detail screen is a focused drill-down, so navigation chrome is
- * hidden there to give telemetry the whole window.
+ * App shell with adaptive navigation (SYSTEM.md §3.3): four tabs — Fleet, AI, Alerts, Settings —
+ * as a navigation bar in compact-width windows and a navigation rail from medium width up
+ * (tablets, foldables, phones in landscape), where vertical space is the scarcer dimension.
+ * The host detail screen is a pushed drill-down, so navigation chrome is hidden there to give
+ * telemetry the whole window.
  */
 @Composable
 fun ArgusApp() {
@@ -99,9 +123,70 @@ private fun ArgusNavigation(
             composable<FleetRoute> {
                 FleetScreen(onOpenHost = { hostId -> navController.navigate(HostDetailRoute(hostId)) })
             }
-            composable<AboutRoute> { AboutScreen() }
+            composable<AiRoute> {
+                EmptyTabScreen(
+                    topBarTitle = "AI",
+                    heading = "Local AI",
+                    icon = ArgusIcons.Cpu,
+                    message = "Local AI engine metrics appear here when streamed by a paired host.",
+                )
+            }
+            composable<AlertsRoute> {
+                EmptyTabScreen(
+                    topBarTitle = "Alerts",
+                    heading = "Alerts",
+                    icon = Icons.Outlined.Notifications,
+                    message = "No active alerts.",
+                )
+            }
+            composable<SettingsRoute> { SettingsScreen() }
             composable<HostDetailRoute> {
                 HostDetailScreen(onBack = { navController.popBackStack() })
+            }
+        }
+    }
+}
+
+/**
+ * A factual empty state for a tab with nothing to show yet (SYSTEM.md §4, Empty state: one
+ * sentence what this is; no illustration beyond the tab's own glyph, no emoji).
+ */
+@OptIn(ExperimentalMaterial3Api::class) // TopAppBar
+@Composable
+private fun EmptyTabScreen(
+    topBarTitle: String,
+    heading: String,
+    icon: ImageVector,
+    message: String,
+) {
+    Scaffold(
+        topBar = { TopAppBar(title = { Text(topBarTitle) }) },
+        contentWindowInsets = WindowInsets.safeDrawing,
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier.padding(ArgusSpacing.xl),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(ArgusSpacing.sm),
+            ) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(ArgusSpacing.xxxl),
+                )
+                Text(heading, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
     }

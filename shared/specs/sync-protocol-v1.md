@@ -73,6 +73,37 @@ Envelope: `{ "v": 1, "type": "<frame>", "ts": <epoch-millis>, ... }`
 - [ ] TODO: `snapshot` field names must be byte-identical to `export-v1` sample keys — share one struct in code where possible.
 - [ ] TODO: define the error-code table + version-negotiation failure behavior.
 
+### 6.1 Optional modules payload (`modules` inside `snapshot` frames)
+
+**Additive extension (ADR-0007):** hosts MAY add one `modules` object to any `snapshot` frame. Keys are module ids from `ARCHITECTURE.md` §10 (`localai`, `usage`, `containers`, `vms`, `tailnet`, `workstation`, `storage`, `digest`); values mirror the ArgusShared `ModuleSnapshot` wire keys (camelCase: `moduleID`, `timestamp`, `status`, `summary`, `metrics`, with timestamps encoded like every other date in the frame). Old viewers ignore unknown keys, so the frame stays valid v1 — no `v` bump, no negotiation.
+
+```json
+{
+  "v": 1, "type": "snapshot", "ts": 1765785600000,
+  "snapshot": { "…": "the existing raw_samples-shaped object" },
+  "modules": {
+    "localai": {
+      "moduleID": "localai",
+      "timestamp": "2025-12-15T12:00:00.000Z",
+      "status": "ok",
+      "summary": "Ollama · qwen3:14b · 81.4 tok/s",
+      "metrics": {
+        "decodeTokPerSec": { "number": 81.4 },
+        "ttftMillis": { "number": 213 },
+        "engineRunning": { "bool": true }
+      }
+    }
+  }
+}
+```
+
+Rules:
+
+- **Metric values are typed single-key objects:** `{ "number": 42.5 }`, `{ "text": "…" }`, `{ "bool": true }`. Module payloads stay inside the snapshot budget (~1–2 KB/s): the host sends the `summary` plus the metrics viewers render — never full logs.
+- **Viewers degrade gracefully.** Missing `modules` = "no module data" (older hosts); an unknown module id renders nothing; an unknown metric key is ignored. No viewer may fail on a payload it does not understand.
+- **Privacy — `usage` never ships by default.** The `usage` module payload MUST NOT be included in any frame unless the user opted in via "Share usage with my devices" (AGENTS.md offline-first rule). Hosts enforce this at the seam (`ModuleRegistry.filterForSync`), before any frame is encoded.
+- **Remote action safety (extends §7).** `modules` is read-only telemetry; module actions ride future additive action frames. When they land: `read` actions are allowed on `ro` and `rw`; `local-write` and `destructive` require `rw`; and `destructive` actions are **never** available remotely for `vms` and `storage`, regardless of pairing. Destructive actions confirm inline and name the target (`RemoteActionPolicy` in ArgusCore encodes this matrix).
+
 ## 7. Permissions & Safety (from `ARCHITECTURE.md` §7)
 
 - Paired viewers are **read-only by default**.

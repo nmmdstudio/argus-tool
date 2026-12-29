@@ -182,18 +182,21 @@ Principle: **useful every day, never sticky.** Argus earns its place by answerin
 developers already have, then getting out of the way.
 
 #### Milestone 8: UI v3 Native-First (prerequisite)
-- **Status:** Wave 1 complete — **macOS** (`ArgusTheme.swift`, grouped sidebar, status line, `⌘K` palette, Calm/Dense density, inline stop confirm, `--render-screenshots`), **iOS** (`ArgusTheme.swift`, 4-tab bar, inline stop confirm, Light/Dark simulator captures), and **Linux** (`style.css` theme file + `export-v1` null-omission parity); `.gitignore` fixed so `windows/src/Argus.App/` is tracked. Wave 2 remaining: **Windows** (`Themes/Argus.xaml`, remove raw `FontSize`s, inline stop confirm) & **Android** (consolidate 3 theme files to 1, neutral tags, 4-tab bar, inline stop confirm).
+- **Status:** Code migration complete across **all 5 platforms** — **macOS** (`ArgusTheme.swift`, grouped sidebar, status line, `⌘K` palette, Calm/Dense density, inline stop confirm, Light/Dark screenshots), **iOS** (`ArgusTheme.swift`, 4-tab bar, inline stop confirm, Light/Dark screenshots), **Linux** (`style.css` theme file + `export-v1` null-omission parity), **Windows** (`Themes/Argus.xaml`, zero raw `FontSize`/off-scale spacing/`Consolas`, grouped nav, `Ctrl+K`, `Needs attention`, Calm/Dense, inline stop confirm — 153/153 static checks), and **Android** (single `ArgusTheme.kt`, hairline neutral tags, `StatusSquare`, zero off-scale `dp`, inline stop/remove confirm, 4-tab bar — Gradle green). `.gitignore` fixed so `windows/src/Argus.App/` is tracked. Phase 6 foundations landed: `ADR-0007`, `shared/schema/v2.sql`, `sync-protocol-v1.md` §6.1, `ModuleModels.swift`, and `WorkstationModule.swift`.
+- **Remaining QA:** Native screenshot capture on a Windows host (WinUI), Linux host (GTK4/libadwaita), and working Android emulator/device (emulator crashed during startup on this Mac).
 - Implement `docs/design/SYSTEM.md` v3 tokens as one theme file per platform; migrate views; keep Activity Monitor metric hues on sparklines/icons only.
 - Add command palette (`⌘K` / `Ctrl K`), Calm/Dense density setting, new sidebar grouping (Machine · AI · Fleet · Me).
 - **Exit:** every platform passes the `TASTE.md` checklist with light/dark screenshots in CI artifacts.
 
 #### Milestone 9: Local AI Station & Usage
+- **Status:** Complete on **macOS** (`LocalAIModule`, `UsageModule`, `MetricsStore` SQLite v2, `LocalAIView`, `UsageView`, live `tok/s` on Overview & Popover, Light/Dark screenshots) and **Linux** (`storage.py` SQLite v2, `modules/localai.py`, `modules/usage.py`, 99/99 unit tests). Windows UI panels pending native host.
 - `localai` module: engines (Ollama, llama.cpp, LM Studio, MLX, vLLM), decode/prefill tok/s, TTFT, resident models + memory, context fill, prompt-cache hits, tokens per joule (where power is available), bottleneck line (paging / VRAM spill / thermal / CPU offload).
 - Fixed-prompt speed test with saved history per model × machine; load/unload; restart engine.
 - `usage` module: coding-agent tokens/cost by day & project, quota-window countdown, local-vs-cloud split and estimated savings.
 - **Exit:** tok/s within 5 % of engine-reported values; usage totals match `ccusage`-style parsers on fixtures.
 
 #### Milestone 10: Containers, VMs & Tailnet
+- **Status:** Complete on **macOS** (`ContainersModule`, `VMsModule`, `TailnetModule`, `ContainersVMsView`, `TailnetView`, inline Stop confirm, Light/Dark screenshots, 40-peer parse `< 100 ms`) and **Linux** (`modules/{containers,vms,tailnet}.py`, 131/131 unit tests). Windows UI panels pending native host.
 - `containers`, `vms`, `tailnet` modules (see `ARCHITECTURE.md` §10); Fleet shows Tailscale peers even without Argus installed (as "basic" devices: online, path, latency).
 - Actions: Copy SSH, Wake-on-LAN (allowlist), open Screen Sharing/RDP; container start/stop/logs.
 - **Exit:** works with Docker Desktop, OrbStack and Podman; tailnet of 40 peers renders in < 100 ms.

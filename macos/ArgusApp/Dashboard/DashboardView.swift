@@ -13,10 +13,13 @@ struct DashboardView: View {
         case overview = "Overview"
         case hardware = "Hardware"
         case ports = "Ports"
+        case containersVMs = "Containers & VMs"
         case benchmarks = "Benchmarks"
         case updates = "Updates"
         case localAI = "Local AI"
+        case usage = "Usage"
         case devices = "Devices"
+        case tailscale = "Tailscale"
         case remote = "Remote / Host"
         case alerts = "Alerts"
         case settings = "Settings"
@@ -25,9 +28,9 @@ struct DashboardView: View {
 
         var group: String {
             switch self {
-            case .overview, .hardware, .ports, .benchmarks, .updates: "Machine"
-            case .localAI: "AI"
-            case .devices, .remote: "Fleet"
+            case .overview, .hardware, .ports, .containersVMs, .benchmarks, .updates: "Machine"
+            case .localAI, .usage: "AI"
+            case .devices, .tailscale, .remote: "Fleet"
             case .alerts, .settings: "Me"
             }
         }
@@ -37,10 +40,13 @@ struct DashboardView: View {
             case .overview: "chart.xyaxis.line"
             case .hardware: "cpu"
             case .ports: "network"
+            case .containersVMs: "shippingbox"
             case .benchmarks: "chart.bar.xaxis"
             case .updates: "arrow.triangle.2.circlepath"
             case .localAI: "brain"
+            case .usage: "dollarsign.circle"
             case .devices: "server.rack"
+            case .tailscale: "point.3.connected.trianglepath.dotted"
             case .remote: "antenna.radiowaves.left.and.right"
             case .alerts: "bell"
             case .settings: "gearshape"
@@ -143,10 +149,13 @@ struct DashboardView: View {
         case .overview: overviewContent
         case .hardware: hardwareContent
         case .ports: portsContent
+        case .containersVMs: ContainersVMsView(runtime: runtime)
         case .benchmarks: BenchmarksView(runtime: runtime)
         case .updates: updatesContent
-        case .localAI: localAIContent
+        case .localAI: LocalAIView(runtime: runtime)
+        case .usage: UsageView(runtime: runtime)
         case .devices: FleetDashboardView()
+        case .tailscale: TailnetView(runtime: runtime)
         case .remote: remoteContent
         case .alerts: alertsContent
         case .settings: SettingsContentView(runtime: runtime)
@@ -292,9 +301,10 @@ struct DashboardView: View {
                 )
                 ArgusMetric(
                     label: "AI",
-                    value: "—",
+                    value: runtime.localAISnapshot?.primaryDecodeTokPerSec.map { String(format: "%.1f", $0) } ?? "—",
                     unit: "tok/s",
-                    detail: "Milestone 9"
+                    detail: runtime.localAISnapshot?.engines.first(where: { $0.isReachable })?.engine.rawValue ?? "No engine active",
+                    hue: ArgusTheme.gpu
                 )
             }
         }
@@ -610,18 +620,6 @@ struct DashboardView: View {
     }
 
     // MARK: Local AI (M9 placeholder — clean empty state, no illustration)
-
-    private var localAIContent: some View {
-        ArgusPanel(padding: ArgusTheme.Space.xl) {
-            Text("Local AI engine telemetry arrives in Milestone 9.")
-                .font(.callout)
-                .foregroundStyle(.tertiary)
-                .frame(maxWidth: .infinity, minHeight: 240)
-        }
-        .padding(ArgusTheme.Space.xl)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .navigationTitle("Local AI")
-    }
 
     // MARK: Ports
 
@@ -1173,6 +1171,14 @@ struct SettingsContentView: View {
                     VStack(alignment: .leading, spacing: ArgusTheme.Space.md) {
                         Text("Privacy")
                             .font(.headline)
+                        Toggle("Share usage with my devices", isOn: Binding(
+                            get: { runtime.shareUsageWithDevices },
+                            set: { runtime.setShareUsageWithDevices($0) }
+                        ))
+                        Text("Off by default. Coding-agent usage logs stay on this Mac unless you opt in.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Divider()
                         Toggle("Disable Anonymous Active-Device Ping", isOn: Binding(
                             get: { runtime.analyticsOptOut },
                             set: { runtime.setAnalyticsOptOut($0) }

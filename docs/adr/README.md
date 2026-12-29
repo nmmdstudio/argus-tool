@@ -33,7 +33,9 @@ What becomes easier, what becomes harder, what risk we knowingly accepted.
 | [0002](./0002-apple-silicon-sensor-privileges.md) | Apple Silicon Sensors vs Privileged Helper | Proposed |
 | [0003](./0003-sqlite-concurrency-and-rollups.md) | SQLite Concurrency & Downsampling | Proposed |
 | [0004](./0004-port-to-project-resolution.md) | Port-to-Project Resolution | Proposed |
-| [0005](./0005-windows-stack.md) | Windows Stack | Proposed |
+| [0005](./0005-windows-stack.md) | Windows Stack | Accepted |
+| [0006](./0006-linux-stack.md) | Linux Stack | Accepted |
+| [0007](./0007-workstation-modules-and-sync-extension.md) | Workstation Modules & Sync Extension | Accepted |
 
 ## TODO
 

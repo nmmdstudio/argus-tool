@@ -64,6 +64,16 @@ public enum RangeOption
 }
 
 /// <summary>
+/// Data density (SYSTEM.md §6): Calm is the default; Dense packs more rows
+/// into the same space. Type sizes never change between modes.
+/// </summary>
+public enum DensityOption
+{
+    Calm,
+    Dense,
+}
+
+/// <summary>
 /// Central runtime shared by the dashboard pages and the tray flyout
 /// (Windows counterpart of the macOS <c>AppRuntime</c>): runs the 1s
 /// collector cycle, the 5s SQLite flush, the 10-minute rollup/prune
@@ -103,6 +113,7 @@ public sealed class AppRuntime : ObservableObject
     private string? _updatesError;
     private bool _analyticsOptOut;
     private bool _launchAtLoginEnabled;
+    private DensityOption _density = DensityOption.Calm;
     private string? _lastActionMessage;
 
     public AppRuntime()
@@ -237,6 +248,19 @@ public sealed class AppRuntime : ObservableObject
         private set => SetProperty(ref _launchAtLoginEnabled, value);
     }
 
+    /// <summary>UI density (SYSTEM.md §6): Calm by default; persisted in app_config.</summary>
+    public DensityOption Density
+    {
+        get => _density;
+        set
+        {
+            if (SetProperty(ref _density, value))
+            {
+                _ = PersistDensityAsync(value);
+            }
+        }
+    }
+
     public string? LastActionMessage
     {
         get => _lastActionMessage;
@@ -299,6 +323,9 @@ public sealed class AppRuntime : ObservableObject
             await ToggleHostModeAsync(true);
         }
         AllowRemoteStop = await _metricsStore.GetConfigAsync("allow_remote_stop") == "true";
+        Density = await _metricsStore.GetConfigAsync("ui_density") == "dense"
+            ? DensityOption.Dense
+            : DensityOption.Calm;
     }
 
     // MARK: - Loops
@@ -629,6 +656,9 @@ public sealed class AppRuntime : ObservableObject
 
     private async Task PersistAnalyticsOptOutAsync(bool optOut) =>
         await _metricsStore.SetConfigAsync(ActiveDevicePing.OptOutKey, optOut ? "true" : "false");
+
+    private async Task PersistDensityAsync(DensityOption density) =>
+        await _metricsStore.SetConfigAsync("ui_density", density == DensityOption.Dense ? "dense" : "calm");
 
     private async Task RefreshStoreStatsAsync()
     {

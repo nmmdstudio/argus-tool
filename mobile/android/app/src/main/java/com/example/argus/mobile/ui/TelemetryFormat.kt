@@ -66,8 +66,8 @@ object TelemetryFormat {
         else -> raw
     }
 
-    /** Short badge text: `RO` / `RW`. */
-    fun permissionBadge(permission: SyncPermission): String = permission.wireName.uppercase(Locale.ROOT)
+    /** Short badge text: `ro` / `rw` (sentence case, matching the wire format). */
+    fun permissionBadge(permission: SyncPermission): String = permission.wireName
 
     fun permissionDescription(permission: SyncPermission): String = when (permission) {
         SyncPermission.RO -> "Read-only"

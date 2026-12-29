@@ -16,12 +16,14 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.argus.mobile.ui.theme.ArgusSpacing
 
 /**
  * Rolling line chart of percentage samples (0...100) on a fixed vertical scale, newest on the
  * right. The horizontal axis always spans [capacity] samples, so the line grows in from the
  * right instead of rescaling while the first minute fills up.
  *
+ * A hairline line only (SYSTEM.md §4, Metric: "1 px sparkline"): no area fill, no gradient.
  * Deliberately not animated: the data itself moves once per second (DESIGN.md §4.2).
  */
 @Composable
@@ -31,10 +33,9 @@ fun Sparkline(
     contentDescription: String,
     modifier: Modifier = Modifier,
     capacity: Int = 60,
-    height: Dp = 56.dp,
+    height: Dp = ArgusSpacing.xxxl,
 ) {
     val gridColor = MaterialTheme.colorScheme.outlineVariant
-    val fillColor = lineColor.copy(alpha = FILL_ALPHA)
 
     Canvas(
         modifier = modifier
@@ -42,7 +43,7 @@ fun Sparkline(
             .height(height)
             .clearAndSetSemantics { this.contentDescription = contentDescription },
     ) {
-        val strokeWidth = 2.dp.toPx()
+        val strokeWidth = 1.dp.toPx()
         val inset = strokeWidth / 2f
         val chartHeight = size.height - strokeWidth
         val slots = (capacity - 1).coerceAtLeast(1)
@@ -60,7 +61,7 @@ fun Sparkline(
         val firstX = size.width - step * (visible.size - 1)
 
         if (visible.size == 1) {
-            drawCircle(lineColor, radius = strokeWidth, center = Offset(size.width - strokeWidth, y(visible[0])))
+            drawCircle(lineColor, radius = strokeWidth * 2, center = Offset(size.width - strokeWidth, y(visible[0])))
             return@Canvas
         }
 
@@ -69,15 +70,6 @@ fun Sparkline(
             val x = firstX + step * index
             if (index == 0) line.moveTo(x, y(value)) else line.lineTo(x, y(value))
         }
-        val area = Path().apply {
-            addPath(line)
-            lineTo(size.width, y(0f))
-            lineTo(firstX, y(0f))
-            close()
-        }
-        drawPath(area, fillColor)
         drawPath(line, lineColor, style = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
-
-private const val FILL_ALPHA = 0.14f

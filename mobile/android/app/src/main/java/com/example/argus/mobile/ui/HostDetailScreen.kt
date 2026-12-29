@@ -3,13 +3,11 @@ package com.example.argus.mobile.ui
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,12 +30,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -62,7 +58,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -80,6 +75,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.argus.mobile.data.ConnectionState
+import com.example.argus.mobile.data.MemoryPressure
 import com.example.argus.mobile.data.NetworkRoute
 import com.example.argus.mobile.data.PortEntry
 import com.example.argus.mobile.data.SyncErrorCodes
@@ -89,14 +85,15 @@ import com.example.argus.mobile.data.SystemSnapshot
 import com.example.argus.mobile.ui.components.ArgusIcons
 import com.example.argus.mobile.ui.components.NeutralBadge
 import com.example.argus.mobile.ui.components.PermissionBadge
-import com.example.argus.mobile.ui.components.PressureBadge
 import com.example.argus.mobile.ui.components.RouteBadge
 import com.example.argus.mobile.ui.components.Sparkline
+import com.example.argus.mobile.ui.components.StatusLevel
+import com.example.argus.mobile.ui.components.StatusSquare
 import com.example.argus.mobile.ui.theme.ActivityIndicator
 import com.example.argus.mobile.ui.theme.ArgusMotion
 import com.example.argus.mobile.ui.theme.ArgusRoles
 import com.example.argus.mobile.ui.theme.ArgusShapes
-import com.example.argus.mobile.ui.theme.ArgusTheme
+import com.example.argus.mobile.ui.theme.ArgusSpacing
 import com.example.argus.mobile.ui.theme.ArgusType
 import com.example.argus.mobile.ui.theme.ConnectingIndicator
 import com.example.argus.mobile.ui.theme.LocalTelemetryLive
@@ -239,7 +236,13 @@ fun HostDetailScreen(
                                 showDivider = index < ports.lastIndex,
                                 canStop = state.canStop,
                                 stopping = entry.pid in state.stoppingPids,
+                                confirming = stopCandidate?.id == entry.id,
                                 onStop = { stopCandidate = entry },
+                                onConfirmStop = {
+                                    viewModel.requestStop(entry)
+                                    stopCandidate = null
+                                },
+                                onCancelStop = { stopCandidate = null },
                             )
                         }
                     }
@@ -258,31 +261,6 @@ fun HostDetailScreen(
                 }
             }
         }
-    }
-
-    stopCandidate?.let { entry ->
-        AlertDialog(
-            onDismissRequest = { stopCandidate = null },
-            icon = { Icon(Icons.Filled.Warning, contentDescription = null, tint = ArgusTheme.colors.warning) },
-            title = { Text("Stop ${entry.processName}?") },
-            text = {
-                Text(
-                    "$hostName will stop ${TelemetryFormat.pid(entry.pid)}, which is listening on " +
-                        "${TelemetryFormat.port(entry.port)}. Unsaved work in that process may be lost.",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.requestStop(entry)
-                        stopCandidate = null
-                    },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                ) { Text("Stop") }
-            },
-            dismissButton = { TextButton(onClick = { stopCandidate = null }) { Text("Cancel") } },
-        )
     }
 }
 
@@ -375,11 +353,6 @@ private fun ConnectionPill(state: HostDetailUiState) {
         animationSpec = ArgusMotion.defaultEffects(),
         label = "pill-container",
     )
-    val dotScale by animateFloatAsState(
-        targetValue = if (status == LinkStatus.CONNECTED) 1f else 0.7f,
-        animationSpec = ArgusMotion.fastSpatial(),
-        label = "pill-dot",
-    )
 
     Surface(color = containerColor, shape = ArgusShapes.statusCard, modifier = Modifier.fillMaxWidth()) {
         FlowRow(
@@ -392,26 +365,6 @@ private fun ConnectionPill(state: HostDetailUiState) {
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
             ) {
-                Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                    if (status == LinkStatus.CONNECTING) {
-                        ConnectingIndicator()
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(12.dp)
-                                .scale(dotScale)
-                                .background(
-                                    color = if (status == LinkStatus.CONNECTED) {
-                                        ArgusTheme.colors.success
-                                    } else {
-                                        MaterialTheme.colorScheme.outline
-                                    },
-                                    shape = CircleShape,
-                                ),
-                        )
-                    }
-                }
-                Spacer(Modifier.width(10.dp))
                 AnimatedContent(
                     targetState = status,
                     transitionSpec = {
@@ -419,7 +372,15 @@ private fun ConnectionPill(state: HostDetailUiState) {
                     },
                     label = "pill-status",
                 ) { current ->
-                    Text(current.label, style = MaterialTheme.typography.titleSmall)
+                    when (current) {
+                        LinkStatus.CONNECTING -> Row(verticalAlignment = Alignment.CenterVertically) {
+                            ConnectingIndicator()
+                            Spacer(Modifier.width(ArgusSpacing.sm))
+                            Text(current.label, style = MaterialTheme.typography.titleSmall)
+                        }
+                        LinkStatus.CONNECTED -> StatusSquare(level = StatusLevel.OK, word = current.label)
+                        LinkStatus.OFFLINE -> StatusSquare(level = StatusLevel.UNKNOWN, word = current.label)
+                    }
                 }
             }
             if (address != null && port != null) {
@@ -536,11 +497,11 @@ private fun StatusCard(
             .fillMaxWidth()
             .semantics { liveRegion = LiveRegionMode.Polite },
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(ArgusSpacing.sm)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(body, style = MaterialTheme.typography.bodyMedium)
             if (actionLabel != null && onAction != null) {
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(ArgusSpacing.xs))
                 if (isError) {
                     OutlinedButton(
                         onClick = onAction,
@@ -605,11 +566,8 @@ private fun KpiTile(
         modifier = modifier.clearAndSetSemantics { contentDescription = spokenSummary },
     ) {
         Column(
-            modifier = Modifier.padding(
-                horizontal = if (hero) 20.dp else 16.dp,
-                vertical = if (hero) 18.dp else 16.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = ArgusSpacing.lg, vertical = ArgusSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(ArgusSpacing.sm),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
@@ -674,13 +632,20 @@ private fun MemoryTile(snapshot: SystemSnapshot, modifier: Modifier) {
     KpiTile(
         title = "Memory",
         icon = ArgusIcons.Memory,
-        accent = ArgusRoles.pressure(memory.pressure),
+        accent = ArgusRoles.memory,
         spokenSummary = "Memory, $usage used, pressure $pressure",
         modifier = modifier,
     ) {
         MetricValue(usage, style = ArgusType.metricValue)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PressureBadge(memory.pressure)
+            StatusSquare(
+                level = when (memory.pressure) {
+                    MemoryPressure.NOMINAL -> StatusLevel.OK
+                    MemoryPressure.WARNING -> StatusLevel.WARN
+                    MemoryPressure.CRITICAL -> StatusLevel.BAD
+                },
+                word = pressure,
+            )
             Text(
                 TelemetryFormat.percent(TelemetryFormat.memoryPercent(memory)),
                 style = ArgusType.metricCaption,
@@ -697,20 +662,20 @@ private fun NetworkTile(snapshot: SystemSnapshot, modifier: Modifier) {
     KpiTile(
         title = "Network",
         icon = ArgusIcons.Network,
-        accent = ArgusRoles.download,
+        accent = ArgusRoles.network,
         spokenSummary = "Network, download $down, upload $up",
         modifier = modifier,
     ) {
-        RateRow(arrow = "↓", value = down, arrowColor = ArgusRoles.download)
-        RateRow(arrow = "↑", value = up, arrowColor = ArgusRoles.upload)
+        RateRow(arrow = "↓", value = down)
+        RateRow(arrow = "↑", value = up)
     }
 }
 
 @Composable
-private fun RateRow(arrow: String, value: String, arrowColor: Color) {
+private fun RateRow(arrow: String, value: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(arrow, style = ArgusType.metricSecondary, color = arrowColor)
-        Spacer(Modifier.width(6.dp))
+        Text(arrow, style = ArgusType.metricSecondary, color = ArgusRoles.network)
+        Spacer(Modifier.width(ArgusSpacing.xs))
         MetricValue(value, style = ArgusType.metricSecondary)
     }
 }
@@ -740,25 +705,24 @@ private fun SensorsTile(snapshot: SystemSnapshot, modifier: Modifier) {
     KpiTile(
         title = "Sensors",
         icon = ArgusIcons.Gauge,
-        accent = thermal?.let { ArgusRoles.thermal(it.celsius) } ?: ArgusRoles.neutral,
+        // Metric hue on the icon only; warm and critical are carried by the words below.
+        accent = when {
+            thermal != null -> ArgusRoles.temperature
+            gpu != null -> ArgusRoles.gpu
+            else -> ArgusRoles.neutral
+        },
         spokenSummary = "Sensors, $summary",
         modifier = modifier,
     ) {
         SensorRow("GPU", gpu)
         if (npu != null) SensorRow("NPU", npu)
-        SensorRow(
-            label = "Thermal",
-            value = thermalText,
-            // Calm readings stay in the normal text colour; only warm and critical take a role colour.
-            valueColor = thermal?.takeIf { it.celsius >= ArgusRoles.THERMAL_WARM_CELSIUS }
-                ?.let { ArgusRoles.thermal(it.celsius) },
-        )
+        SensorRow(label = "Thermal", value = thermalText)
         SensorRow("Brightness", brightness)
     }
 }
 
 @Composable
-private fun SensorRow(label: String, value: String?, valueColor: Color? = null) {
+private fun SensorRow(label: String, value: String?) {
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
             label,
@@ -771,7 +735,7 @@ private fun SensorRow(label: String, value: String?, valueColor: Color? = null) 
         Text(
             value ?: "—",
             style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-            color = valueColor ?: MaterialTheme.colorScheme.onSurface,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -796,7 +760,7 @@ private fun HistoryCharts(state: HostDetailUiState, snapshot: SystemSnapshot, si
             title = "Memory",
             value = TelemetryFormat.percent(TelemetryFormat.memoryPercent(snapshot.memory)),
             samples = state.memoryHistory,
-            lineColor = ArgusRoles.pressure(snapshot.memory.pressure),
+            lineColor = ArgusRoles.memory,
             modifier = modifier,
         )
     }
@@ -829,7 +793,7 @@ private fun HistoryCard(
         "$title history, no samples yet"
     }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = ArgusShapes.tile, modifier = modifier) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(ArgusSpacing.md)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "$title history",
@@ -876,12 +840,20 @@ private fun PortRow(
     showDivider: Boolean,
     canStop: Boolean,
     stopping: Boolean,
+    confirming: Boolean,
     onStop: () -> Unit,
+    onConfirmStop: () -> Unit,
+    onCancelStop: () -> Unit,
 ) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = shape, modifier = Modifier.fillMaxWidth()) {
         Column {
             Row(
-                modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                modifier = Modifier.padding(
+                    start = 16.dp,
+                    end = 8.dp,
+                    top = ArgusSpacing.md,
+                    bottom = ArgusSpacing.md,
+                ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -891,7 +863,7 @@ private fun PortRow(
                         itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(TelemetryFormat.port(entry.port), style = ArgusType.monoLarge)
-                        NeutralBadge(entry.transport.wireName.uppercase(), description = "Transport ${entry.transport.wireName}")
+                        NeutralBadge(entry.transport.wireName, description = "Transport ${entry.transport.wireName}")
                         entry.project?.takeIf { it.isNotBlank() }?.let { project ->
                             NeutralBadge(project, description = "Project $project")
                         }
@@ -919,6 +891,34 @@ private fun PortRow(
                             contentDescription = "Stop ${entry.processName} on port ${entry.port}"
                         },
                     ) { Text("Stop") }
+                }
+            }
+            // Destructive actions confirm inline and name the target (SYSTEM.md §4): no modal.
+            if (confirming) {
+                Column(
+                    modifier = Modifier.padding(
+                        start = ArgusSpacing.lg,
+                        end = ArgusSpacing.lg,
+                        bottom = ArgusSpacing.md,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(ArgusSpacing.xs),
+                ) {
+                    Text(
+                        "Stop ${entry.processName} (pid ${entry.pid})?",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        "Listening on ${TelemetryFormat.port(entry.port)}. Unsaved work in that process may be lost.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(ArgusSpacing.sm)) {
+                        TextButton(
+                            onClick = onConfirmStop,
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        ) { Text("Stop") }
+                        TextButton(onClick = onCancelStop) { Text("Cancel") }
+                    }
                 }
             }
             if (showDivider) HorizontalDivider(modifier = Modifier.padding(start = 16.dp))

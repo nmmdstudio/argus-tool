@@ -52,8 +52,8 @@ class TelemetryFormatTest {
     @Test
     fun labels() {
         assertEquals("61 °C", TelemetryFormat.celsius(61.4))
-        assertEquals("RO", TelemetryFormat.permissionBadge(SyncPermission.RO))
-        assertEquals("RW", TelemetryFormat.permissionBadge(SyncPermission.RW))
+        assertEquals("ro", TelemetryFormat.permissionBadge(SyncPermission.RO))
+        assertEquals("rw", TelemetryFormat.permissionBadge(SyncPermission.RW))
         assertEquals("Normal", TelemetryFormat.pressureLabel(MemoryPressure.NOMINAL))
         assertEquals("Warning", TelemetryFormat.pressureLabel(MemoryPressure.WARNING))
         assertEquals("Critical", TelemetryFormat.pressureLabel(MemoryPressure.CRITICAL))

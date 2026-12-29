@@ -21,7 +21,6 @@ import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -55,9 +54,11 @@ import com.example.argus.mobile.data.DiscoveredHost
 import com.example.argus.mobile.data.NetworkRoute
 import com.example.argus.mobile.data.PairedHost
 import com.example.argus.mobile.ui.components.ArgusIcons
-import com.example.argus.mobile.ui.components.NeutralBadge
 import com.example.argus.mobile.ui.components.PermissionBadge
 import com.example.argus.mobile.ui.components.RouteBadge
+import com.example.argus.mobile.ui.components.StatusLevel
+import com.example.argus.mobile.ui.components.StatusSquare
+import com.example.argus.mobile.ui.theme.ArgusSpacing
 import com.example.argus.mobile.ui.theme.ArgusType
 import com.example.argus.mobile.ui.theme.ActivityIndicator
 
@@ -117,10 +118,18 @@ fun FleetScreen(
                 itemsIndexed(pairedHosts, key = { _, host -> "paired-${host.id}" }) { index, host ->
                     PairedHostRow(
                         host = host,
+                        // "Online" when Bonjour sees the same machine (fingerprint prefix match).
+                        online = discoveredHosts.any { host.matches(it) },
                         shape = groupedShape(index, pairedHosts.size),
                         showDivider = index < pairedHosts.lastIndex,
+                        confirmingRemoval = pendingRemovalId == host.id,
                         onOpen = { onOpenHost(host.id) },
                         onRemove = { pendingRemovalId = host.id },
+                        onConfirmRemove = {
+                            viewModel.remove(host.id)
+                            pendingRemovalId = null
+                        },
+                        onCancelRemove = { pendingRemovalId = null },
                     )
                 }
             }
@@ -180,29 +189,6 @@ fun FleetScreen(
             },
         )
     }
-
-    pairedHosts.firstOrNull { it.id == pendingRemovalId }?.let { host ->
-        AlertDialog(
-            onDismissRequest = { pendingRemovalId = null },
-            title = { Text("Remove ${host.name}?") },
-            text = {
-                Text(
-                    "This device forgets the pairing and deletes its token. To connect again, pair " +
-                        "with the code shown by Argus on that Mac.",
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.remove(host.id)
-                        pendingRemovalId = null
-                    },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                ) { Text("Remove") }
-            },
-            dismissButton = { TextButton(onClick = { pendingRemovalId = null }) { Text("Cancel") } },
-        )
-    }
 }
 
 /** A discovered host is "paired" when its advertised fingerprint prefix matches a stored pin. */
@@ -248,7 +234,7 @@ private fun EmptyPairedState(onPair: () -> Unit) {
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp),
+            modifier = Modifier.padding(horizontal = ArgusSpacing.xl, vertical = ArgusSpacing.xl),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -274,10 +260,14 @@ private fun EmptyPairedState(onPair: () -> Unit) {
 @Composable
 private fun PairedHostRow(
     host: PairedHost,
+    online: Boolean,
     shape: Shape,
     showDivider: Boolean,
+    confirmingRemoval: Boolean,
     onOpen: () -> Unit,
     onRemove: () -> Unit,
+    onConfirmRemove: () -> Unit,
+    onCancelRemove: () -> Unit,
 ) {
     Surface(
         onClick = onOpen,
@@ -307,7 +297,7 @@ private fun PairedHostRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(ArgusSpacing.sm),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         // One chip per route this pairing can use, in the order addresses are tried.
@@ -315,12 +305,43 @@ private fun PairedHostRow(
                         PermissionBadge(host.permission)
                     }
                 }
+                Spacer(Modifier.width(ArgusSpacing.sm))
+                StatusSquare(
+                    level = if (online) StatusLevel.OK else StatusLevel.NEUTRAL,
+                    word = if (online) "Online" else "Paired",
+                )
                 IconButton(onClick = onRemove) {
                     Icon(
                         Icons.Outlined.Delete,
                         contentDescription = "Remove ${host.name}",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+            // Destructive actions confirm inline and name the target (SYSTEM.md §4): no modal.
+            if (confirmingRemoval) {
+                Column(
+                    modifier = Modifier.padding(
+                        start = ArgusSpacing.lg,
+                        end = ArgusSpacing.lg,
+                        bottom = ArgusSpacing.md,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(ArgusSpacing.xs),
+                ) {
+                    Text("Remove ${host.name}?", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "This device forgets the pairing and deletes its token. To connect again, " +
+                            "pair with the code shown by Argus on that Mac.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(ArgusSpacing.sm)) {
+                        TextButton(
+                            onClick = onConfirmRemove,
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        ) { Text("Remove") }
+                        TextButton(onClick = onCancelRemove) { Text("Cancel") }
+                    }
                 }
             }
             if (showDivider) HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
@@ -349,7 +370,7 @@ private fun DiscoveredHostRow(
             ) {
                 Icon(ArgusIcons.Host, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.width(16.dp))
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ArgusSpacing.xs)) {
                     Text(
                         found.name,
                         style = MaterialTheme.typography.titleMedium,
@@ -368,7 +389,7 @@ private fun DiscoveredHostRow(
                 }
                 Spacer(Modifier.width(12.dp))
                 if (isPaired) {
-                    NeutralBadge("Paired")
+                    StatusSquare(level = StatusLevel.NEUTRAL, word = "Paired")
                 } else {
                     Text("Pair", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 }

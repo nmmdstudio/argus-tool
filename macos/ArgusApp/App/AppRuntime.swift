@@ -93,6 +93,23 @@ final class AppRuntime {
     var isActivatingLicense: Bool = false
     var licenseMessage: String?
 
+    // Local AI & Usage (Milestone 9)
+    var localAISnapshot: LocalAISnapshot?
+    var usageSummary: UsageSummary?
+    var speedTestHistory: [LocalAISpeedTestResult] = []
+    var isRunningSpeedTest: Bool = false
+    var inlineConfirmUnloadModel: String?
+    var shareUsageWithDevices: Bool = false
+
+    // Containers, VMs & Tailnet (Milestone 10)
+    var containersSnapshot: ContainersSnapshot?
+    var vmsSnapshot: VMsSnapshot?
+    var tailnetSnapshot: TailnetSnapshot?
+    var inlineConfirmStopContainerID: String?
+    var inlineConfirmStopVMID: String?
+    var containerLogsTarget: ContainerSummary?
+    var containerLogsText: String = ""
+
     // User actions & alerts
     var lastActionMessage: String?
 
@@ -129,6 +146,13 @@ final class AppRuntime {
     private let portMonitor = PortMonitor()
     private let hostServer = HostSyncServer()
     private let homebrewChecker = HomebrewChecker()
+    private let localAIModule = LocalAIModule()
+    private let usageModule = UsageModule()
+    private let containersModule = ContainersModule()
+    private let vmsModule = VMsModule()
+    private let tailnetModule = TailnetModule()
+    private let tailscaleRunner = ProcessTailscaleCLIRunner()
+    private let moduleRegistry = ModuleRegistry()
     private let metricsStore: MetricsStore
     private let hasPersistentStore: Bool
     private var alertEngine = AlertEngine()
@@ -137,6 +161,11 @@ final class AppRuntime {
     private var portTask: Task<Void, Never>?
     private var flushTask: Task<Void, Never>?
     private var maintenanceTask: Task<Void, Never>?
+    private var localAITask: Task<Void, Never>?
+    private var usageTask: Task<Void, Never>?
+    private var containersTask: Task<Void, Never>?
+    private var vmsTask: Task<Void, Never>?
+    private var tailnetTask: Task<Void, Never>?
     private var hasStarted = false
     private let maxHistoryCount = 300 // 5 minutes at 1s cadence
 
@@ -171,8 +200,53 @@ final class AppRuntime {
         hasStarted = true
 
         Task {
+            await moduleRegistry.register(localAIModule)
+            await moduleRegistry.register(usageModule)
+            await moduleRegistry.register(containersModule)
+            await moduleRegistry.register(vmsModule)
+            await moduleRegistry.register(tailnetModule)
             await loadInitialConfigAndPing()
             await refreshStoreStats()
+        }
+
+        localAITask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                await self.refreshLocalAI()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+
+        usageTask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                await self.refreshUsage()
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
+
+        containersTask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                await self.refreshContainers()
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+
+        vmsTask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                await self.refreshVMs()
+                try? await Task.sleep(for: .seconds(10))
+            }
+        }
+
+        tailnetTask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                await self.refreshTailnet()
+                try? await Task.sleep(for: .seconds(15))
+            }
         }
 
         telemetryTask = Task { [weak self] in
@@ -249,10 +323,20 @@ final class AppRuntime {
         portTask?.cancel()
         flushTask?.cancel()
         maintenanceTask?.cancel()
+        localAITask?.cancel()
+        usageTask?.cancel()
+        containersTask?.cancel()
+        vmsTask?.cancel()
+        tailnetTask?.cancel()
         telemetryTask = nil
         portTask = nil
         flushTask = nil
         maintenanceTask = nil
+        localAITask = nil
+        usageTask = nil
+        containersTask = nil
+        vmsTask = nil
+        tailnetTask = nil
         Task {
             if hasPersistentStore {
                 _ = try? await metricsStore.flushSnapshots()
@@ -453,6 +537,11 @@ final class AppRuntime {
             if selectedBaselineID == nil { selectedBaselineID = runs.count > 1 ? runs[1].id : runs.first?.id }
             if selectedCandidateID == nil { selectedCandidateID = runs.first?.id }
         }
+        if let rawSpeedTests = try? await metricsStore.configValue(forKey: LocalAIModule.speedTestConfigKey),
+           let tests = try? LocalAIModule.decodeSpeedTests(rawSpeedTests) {
+            speedTestHistory = tests
+        }
+        shareUsageWithDevices = (try? await metricsStore.configValue(forKey: UsageModule.shareUsageConfigKey)) == "true"
         let analyticsRaw = try? await metricsStore.configValue(forKey: RemoteEndpointConfig.analyticsEndpointKey)
         let signalingRaw = try? await metricsStore.configValue(forKey: RemoteEndpointConfig.signalingEndpointKey)
         let relayRaw = try? await metricsStore.configValue(forKey: RemoteEndpointConfig.proRelayEndpointKey)
@@ -762,6 +851,195 @@ final class AppRuntime {
         }
     }
 
+    // MARK: - Local AI & Usage (Milestone 9)
+
+    func refreshLocalAI() async {
+        let thermal = latestSnapshot?.thermal?.celsius
+        let pressure = latestSnapshot?.memory.pressure
+        let detail = await localAIModule.sampleDetailed(thermalCelsius: thermal, memoryPressure: pressure)
+        localAISnapshot = detail
+        if hasPersistentStore, detail.engines.contains(where: \.isReachable) {
+            if let modSnap = try? await localAIModule.sample() {
+                try? await metricsStore.record(moduleSnapshot: modSnap)
+            }
+        }
+    }
+
+    func refreshUsage() async {
+        let summary = await usageModule.sampleDetailed()
+        usageSummary = summary
+        if hasPersistentStore, summary.todayTokens.totalTokens > 0 {
+            if let modSnap = try? await usageModule.sample() {
+                try? await metricsStore.record(moduleSnapshot: modSnap)
+            }
+        }
+    }
+
+    func setShareUsageWithDevices(_ enabled: Bool) {
+        shareUsageWithDevices = enabled
+        guard hasPersistentStore else { return }
+        Task {
+            try? await metricsStore.setConfigValue(
+                enabled ? "true" : "false",
+                forKey: UsageModule.shareUsageConfigKey
+            )
+        }
+    }
+
+    func runLocalAISpeedTest(engine: LocalAIEngineKind, model: String) {
+        guard engine == .ollama, !isRunningSpeedTest else { return }
+        isRunningSpeedTest = true
+        lastActionMessage = "Running speed test on \(model)…"
+        Task {
+            defer { isRunningSpeedTest = false }
+            do {
+                let result = try await localAIModule.runOllamaSpeedTest(model: model, machineName: hostName)
+                speedTestHistory.insert(result, at: 0)
+                if hasPersistentStore,
+                   let encoded = try? LocalAIModule.encodeSpeedTests(speedTestHistory) {
+                    try? await metricsStore.setConfigValue(encoded, forKey: LocalAIModule.speedTestConfigKey)
+                }
+                lastActionMessage = String(format: "%@: %.1f tok/s · TTFT %.0f ms", model, result.decodeTokPerSec, result.ttftMs)
+                await refreshLocalAI()
+            } catch {
+                lastActionMessage = "Speed test failed for \(model): \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func unloadLocalAIModel(engine: LocalAIEngineKind, model: String) {
+        inlineConfirmUnloadModel = nil
+        guard engine == .ollama else { return }
+        Task {
+            do {
+                try await localAIModule.unloadOllamaModel(model: model)
+                lastActionMessage = "Unloaded \(model)."
+                await refreshLocalAI()
+            } catch {
+                lastActionMessage = "Failed to unload \(model): \(error.localizedDescription)"
+            }
+        }
+    }
+
+    // MARK: - Containers, VMs & Tailnet (Milestone 10)
+
+    func refreshContainers() async {
+        let snapshot = await containersModule.sampleDetailed()
+        containersSnapshot = snapshot
+        if hasPersistentStore, snapshot.runtime != nil,
+           let modSnap = try? await containersModule.sample() {
+            try? await metricsStore.record(moduleSnapshot: modSnap)
+        }
+    }
+
+    func startContainer(_ container: ContainerSummary) {
+        Task {
+            do {
+                try await containersModule.startContainer(id: container.fullID)
+                lastActionMessage = "Started container \(container.name)."
+                await refreshContainers()
+            } catch {
+                lastActionMessage = "Failed to start \(container.name): \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func stopContainer(_ container: ContainerSummary) {
+        inlineConfirmStopContainerID = nil
+        Task {
+            do {
+                try await containersModule.stopContainer(id: container.fullID)
+                lastActionMessage = "Stopped container \(container.name)."
+                await refreshContainers()
+            } catch {
+                lastActionMessage = "Failed to stop \(container.name): \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func restartContainer(_ container: ContainerSummary) {
+        Task {
+            do {
+                try await containersModule.restartContainer(id: container.fullID)
+                lastActionMessage = "Restarted container \(container.name)."
+                await refreshContainers()
+            } catch {
+                lastActionMessage = "Failed to restart \(container.name): \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func loadContainerLogs(_ container: ContainerSummary) {
+        containerLogsText = "Loading logs…"
+        containerLogsTarget = container
+        Task {
+            do {
+                containerLogsText = try await containersModule.tailLogs(id: container.fullID, lines: 120)
+            } catch {
+                containerLogsText = "Failed to load logs: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func refreshVMs() async {
+        let snapshot = await vmsModule.sampleDetailed()
+        vmsSnapshot = snapshot
+        if hasPersistentStore, !snapshot.availableProviders.isEmpty,
+           let modSnap = try? await vmsModule.sample() {
+            try? await metricsStore.record(moduleSnapshot: modSnap)
+        }
+    }
+
+    func startVM(_ vm: VMSummary) {
+        Task {
+            do {
+                try await vmsModule.startVM(vm)
+                lastActionMessage = "Started VM \(vm.name)."
+                await refreshVMs()
+            } catch {
+                lastActionMessage = "Failed to start VM \(vm.name): \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func stopVM(_ vm: VMSummary) {
+        inlineConfirmStopVMID = nil
+        Task {
+            do {
+                try await vmsModule.stopVM(vm)
+                lastActionMessage = "Stopped VM \(vm.name)."
+                await refreshVMs()
+            } catch {
+                lastActionMessage = "Failed to stop VM \(vm.name): \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func refreshTailnet() async {
+        guard let executable = tailscaleRunner.resolveExecutable(),
+              let (stdout, exitCode) = try? await tailscaleRunner.run(executablePath: executable, arguments: ["status", "--json"]),
+              exitCode == 0,
+              let snapshot = try? TailnetModule.parseStatusJSON(Data(stdout.utf8)) else {
+            return
+        }
+        tailnetSnapshot = snapshot
+        if hasPersistentStore, let modSnap = try? await tailnetModule.sample() {
+            try? await metricsStore.record(moduleSnapshot: modSnap)
+        }
+    }
+
+    func copySSHCommand(for peer: TailnetPeer) {
+        let command = TailnetModule.sshCommand(for: peer)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(command, forType: .string)
+        lastActionMessage = "Copied: \(command)"
+    }
+
+    func openScreenSharing(for peer: TailnetPeer) {
+        guard let url = TailnetModule.screenSharingURL(for: peer) else { return }
+        NSWorkspace.shared.open(url)
+    }
+
     // MARK: - Screenshot seeding (Milestone 8)
 
     /// Populate plausible, uneven demo telemetry so `--render-screenshots`
@@ -823,6 +1101,114 @@ final class AppRuntime {
             PortEntry(port: 3000, transport: .tcp, pid: 48_211, processName: "next-server", project: "argus-site"),
             PortEntry(port: 8000, transport: .tcp, pid: 3_390, processName: "uvicorn", project: "thesis-ml"),
         ]
+
+        let qwenModel = LocalAIResidentModel(
+            id: "http://127.0.0.1:11434/qwen3:14b",
+            name: "qwen3:14b",
+            quant: "Q4_K_M",
+            sizeBytes: 9_234_179_686,
+            vramBytes: 9_234_179_686,
+            contextLength: 32_768,
+            contextUsed: 11_420,
+            engine: .ollama
+        )
+        let ollamaStatus = LocalAIEngineStatus(
+            id: "ollama",
+            engine: .ollama,
+            endpoint: "http://127.0.0.1:11434",
+            isReachable: true,
+            models: [qwenModel],
+            decodeTokPerSec: 81.4,
+            prefillTokPerSec: 1_240.5,
+            ttftMs: 142,
+            promptCacheHitRatio: 0.78,
+            tokensPerJoule: nil,
+            bottleneck: .none
+        )
+        localAISnapshot = LocalAISnapshot(
+            timestamp: now,
+            engines: [ollamaStatus],
+            primaryDecodeTokPerSec: 81.4,
+            totalVramBytes: 9_234_179_686,
+            activeModelCount: 1,
+            bottleneckSummary: nil
+        )
+        speedTestHistory = [
+            LocalAISpeedTestResult(
+                id: UUID(),
+                timestamp: now.addingTimeInterval(-360),
+                engine: .ollama,
+                model: "qwen3:14b",
+                machineName: hostName,
+                decodeTokPerSec: 81.4,
+                prefillTokPerSec: 1_240.5,
+                ttftMs: 142,
+                promptTokens: 28,
+                outputTokens: 64
+            ),
+        ]
+        usageSummary = UsageSummary(
+            timestamp: now,
+            todayTokens: TokenCounts(inputTokens: 184_200, outputTokens: 29_400, cacheReadTokens: 612_000, cacheWriteTokens: 48_300),
+            todayCostUSD: 4.82,
+            sevenDayCostUSD: 28.40,
+            thirtyDayCostUSD: 94.15,
+            localTokens: 320_000,
+            cloudTokens: 873_900,
+            estimatedLocalSavingsUSD: 0.96,
+            byDay: [
+                DailyUsageBucket(id: "d1", date: "2026-12-23", agent: .claudeCode, project: "argus-tool", model: "claude-sonnet-4", tokens: TokenCounts(inputTokens: 90_000, outputTokens: 14_000, cacheReadTokens: 0, cacheWriteTokens: 0), estimatedCostUSD: 3.12),
+                DailyUsageBucket(id: "d2", date: "2026-12-24", agent: .codex, project: "argus-tool", model: "codex-mini", tokens: TokenCounts(inputTokens: 110_000, outputTokens: 18_000, cacheReadTokens: 0, cacheWriteTokens: 0), estimatedCostUSD: 4.65),
+                DailyUsageBucket(id: "d3", date: "2026-12-25", agent: .claudeCode, project: "thesis-ml", model: "claude-sonnet-4", tokens: TokenCounts(inputTokens: 70_000, outputTokens: 11_000, cacheReadTokens: 0, cacheWriteTokens: 0), estimatedCostUSD: 2.40),
+                DailyUsageBucket(id: "d4", date: "2026-12-26", agent: .claudeCode, project: "argus-tool", model: "claude-sonnet-4", tokens: TokenCounts(inputTokens: 140_000, outputTokens: 21_000, cacheReadTokens: 0, cacheWriteTokens: 0), estimatedCostUSD: 5.18),
+                DailyUsageBucket(id: "d5", date: "2026-12-27", agent: .geminiCLI, project: "argus-site", model: "gemini-2.5-pro", tokens: TokenCounts(inputTokens: 85_000, outputTokens: 12_000, cacheReadTokens: 0, cacheWriteTokens: 0), estimatedCostUSD: 3.90),
+                DailyUsageBucket(id: "d6", date: "2026-12-28", agent: .claudeCode, project: "argus-tool", model: "claude-sonnet-4", tokens: TokenCounts(inputTokens: 125_000, outputTokens: 19_000, cacheReadTokens: 0, cacheWriteTokens: 0), estimatedCostUSD: 4.33),
+                DailyUsageBucket(id: "d7", date: "2026-12-29", agent: .claudeCode, project: "argus-tool", model: "claude-sonnet-4", tokens: TokenCounts(inputTokens: 184_200, outputTokens: 29_400, cacheReadTokens: 612_000, cacheWriteTokens: 48_300), estimatedCostUSD: 4.82),
+            ],
+            byProject: [
+                ProjectUsageSummary(id: "argus-tool", project: "argus-tool", tokens: TokenCounts(inputTokens: 650_000, outputTokens: 101_400, cacheReadTokens: 612_000, cacheWriteTokens: 48_300), estimatedCostUSD: 22.10, agents: [.claudeCode, .codex]),
+                ProjectUsageSummary(id: "argus-site", project: "argus-site", tokens: TokenCounts(inputTokens: 85_000, outputTokens: 12_000, cacheReadTokens: 0, cacheWriteTokens: 0), estimatedCostUSD: 3.90, agents: [.geminiCLI]),
+                ProjectUsageSummary(id: "thesis-ml", project: "thesis-ml", tokens: TokenCounts(inputTokens: 70_000, outputTokens: 11_000, cacheReadTokens: 0, cacheWriteTokens: 0), estimatedCostUSD: 2.40, agents: [.claudeCode]),
+            ],
+            quotaWindows: []
+        )
+
+        containersSnapshot = ContainersSnapshot(
+            timestamp: now,
+            runtime: .orbStack,
+            socketPath: "~/.orbstack/run/docker.sock",
+            containers: [
+                ContainerSummary(id: "a4f91c2e7b10", fullID: "a4f91c2e7b10deadbeef", name: "postgres-dev", image: "postgres:17-alpine", runtime: .orbStack, state: .running, statusText: "Up 4 days", ports: [ContainerPortMapping(hostPort: 5432, containerPort: 5432, transport: "tcp")], createdAt: now.addingTimeInterval(-345_600), cpuPercent: nil, memoryBytes: nil),
+                ContainerSummary(id: "9e2b77d01f44", fullID: "9e2b77d01f44deadbeef", name: "redis-cache", image: "redis:7.4-alpine", runtime: .orbStack, state: .running, statusText: "Up 4 days", ports: [ContainerPortMapping(hostPort: 6379, containerPort: 6379, transport: "tcp")], createdAt: now.addingTimeInterval(-345_600), cpuPercent: nil, memoryBytes: nil),
+                ContainerSummary(id: "31d84a66c009", fullID: "31d84a66c009deadbeef", name: "worker-eval", image: "ghcr.io/argus/eval:latest", runtime: .orbStack, state: .exited, statusText: "Exited (0) 2 hours ago", ports: [], createdAt: now.addingTimeInterval(-72_000), cpuPercent: nil, memoryBytes: nil),
+            ],
+            runningCount: 2,
+            stoppedCount: 1
+        )
+        vmsSnapshot = VMsSnapshot(
+            timestamp: now,
+            vms: [
+                VMSummary(id: "ubuntu-2404", name: "ubuntu-2404", provider: .lima, state: .running, cpus: 4, memoryBytes: 8_589_934_592, diskBytes: 42_949_672_960, address: "192.168.105.4"),
+                VMSummary(id: "win11-dev", name: "win11-dev", provider: .utm, state: .stopped, cpus: 6, memoryBytes: 12_884_901_888, diskBytes: 85_899_345_920, address: nil),
+            ],
+            runningCount: 1,
+            stoppedCount: 1,
+            availableProviders: [.lima, .utm]
+        )
+        tailnetSnapshot = TailnetSnapshot(
+            timestamp: now,
+            backendState: "Running",
+            tailnetName: "jerin.ts.net",
+            selfNode: TailnetPeer(id: "self", hostName: hostName, dnsName: "air.jerin.ts.net", os: "macOS", tailscaleIPs: ["100.88.12.5"], isOnline: true, isSelf: true, isExitNode: false, isExitNodeOption: false, path: .selfNode, relayRegion: nil, latencyMs: nil, keyExpiry: nil, hasArgus: true),
+            peers: [
+                TailnetPeer(id: "p1", hostName: "studio-m4", dnsName: "studio.jerin.ts.net", os: "macOS", tailscaleIPs: ["100.88.12.14"], isOnline: true, isSelf: false, isExitNode: false, isExitNodeOption: true, path: .direct, relayRegion: nil, latencyMs: 2.4, keyExpiry: now.addingTimeInterval(86_400 * 48), hasArgus: true),
+                TailnetPeer(id: "p2", hostName: "arch-box", dnsName: "arch.jerin.ts.net", os: "linux", tailscaleIPs: ["100.88.12.27"], isOnline: true, isSelf: false, isExitNode: false, isExitNodeOption: false, path: .derp, relayRegion: "fra", latencyMs: 18.6, keyExpiry: now.addingTimeInterval(86_400 * 9), hasArgus: true),
+                TailnetPeer(id: "p3", hostName: "nas-backup", dnsName: "nas.jerin.ts.net", os: "linux", tailscaleIPs: ["100.88.12.31"], isOnline: false, isSelf: false, isExitNode: false, isExitNodeOption: false, path: .offline, relayRegion: nil, latencyMs: nil, keyExpiry: nil, hasArgus: false),
+            ],
+            onlineCount: 2,
+            directCount: 1,
+            derpCount: 1
+        )
     }
 }
 

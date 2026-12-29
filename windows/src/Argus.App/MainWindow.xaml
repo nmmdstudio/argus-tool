@@ -35,19 +35,29 @@
                 <AutoSuggestBox
                     x:Name="SearchBox"
                     QueryIcon="Find"
-                    PlaceholderText="Search ports, hosts, settings"
+                    PlaceholderText="Search pages (Ctrl+K)"
                     Width="280"
                     HorizontalAlignment="Right"
                     VerticalAlignment="Center"
-                    Margin="0,0,12,0" />
+                    Margin="0,0,12,0"
+                    TextChanged="OnSearchQueryChanged"
+                    QuerySubmitted="OnSearchQuerySubmitted" />
             </TitleBar.Content>
         </TitleBar>
 
         <!--
-          Left NavigationView (DESIGN.md §3.1): expanded at wide widths,
-          compact below ~1008px, minimal below ~641px (PaneDisplayMode=Auto).
-          Items: Overview, Hardware, Ports, Updates, Fleet, Remote / Host;
-          Settings lives in the pane footer.
+          Ctrl+K quick jump (SYSTEM.md §4 command palette): focuses the
+          search box; typing a page name and pressing Enter navigates.
+        -->
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Modifiers="Control" Key="K" Invoked="OnQuickJumpInvoked" />
+        </Grid.KeyboardAccelerators>
+
+        <!--
+          Left NavigationView (SYSTEM.md §3.1 sidebar groups):
+          Machine (Overview, Hardware, Ports, Updates) · AI (Local AI) ·
+          Fleet (Devices, Remote / Host) · Me (Settings — the built-in
+          NavigationView settings item in the pane footer).
         -->
         <NavigationView
             x:Name="RootNav"
@@ -58,6 +68,7 @@
             SelectionFollowsFocus="Enabled"
             ItemInvoked="OnNavItemInvoked">
             <NavigationView.MenuItems>
+                <NavigationViewItemHeader Content="Machine" />
                 <NavigationViewItem x:Name="NavOverview" Content="Overview" Tag="overview">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE80F;" />
@@ -78,7 +89,14 @@
                         <FontIcon Glyph="&#xE895;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavFleet" Content="Fleet" Tag="fleet">
+                <NavigationViewItemHeader Content="AI" />
+                <NavigationViewItem x:Name="NavLocalAI" Content="Local AI" Tag="localai">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE8F2;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItemHeader Content="Fleet" />
+                <NavigationViewItem x:Name="NavFleet" Content="Devices" Tag="fleet">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE71D;" />
                     </NavigationViewItem.Icon>
@@ -88,6 +106,7 @@
                         <FontIcon Glyph="&#xE8FD;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItemHeader Content="Me" />
             </NavigationView.MenuItems>
 
             <Frame x:Name="ContentFrame" />

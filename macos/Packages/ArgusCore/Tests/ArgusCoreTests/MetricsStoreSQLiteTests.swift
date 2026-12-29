@@ -160,13 +160,15 @@ struct MetricsStoreSQLiteTests {
 
         let conn = try TestConnection(url: url)
         #expect(try conn.scalarText("PRAGMA journal_mode;") == "wal")
-        #expect(try conn.scalarInt("SELECT COUNT(*) FROM schema_migrations;") == 1)
-        #expect(try conn.scalarInt("SELECT version FROM schema_migrations;") == 1)
-        #expect(try conn.scalarText("SELECT name FROM schema_migrations;") == "v1-baseline")
+        #expect(try conn.scalarInt("SELECT COUNT(*) FROM schema_migrations;") == 2)
+        #expect(try conn.scalarInt("SELECT MIN(version) FROM schema_migrations;") == 1)
+        #expect(try conn.scalarInt("SELECT MAX(version) FROM schema_migrations;") == 2)
+        #expect(try conn.scalarText("SELECT name FROM schema_migrations WHERE version = 1;") == "v1-baseline")
+        #expect(try conn.scalarText("SELECT name FROM schema_migrations WHERE version = 2;") == "v2-workstation-modules")
 
-        // Reopening the same database must not duplicate the baseline row.
+        // Reopening the same database must not duplicate migration rows.
         _ = try MetricsStore(databaseURL: url)
-        #expect(try conn.scalarInt("SELECT COUNT(*) FROM schema_migrations;") == 1)
+        #expect(try conn.scalarInt("SELECT COUNT(*) FROM schema_migrations;") == 2)
     }
 
     // MARK: - record / flush / round-trip

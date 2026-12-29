@@ -11,14 +11,16 @@
     <!--
       Fleet: paired hosts (the viewer side of sync-v1). The Windows build is
       the host today; pairing a Windows machine as a *viewer* of macOS/Linux
-      hosts arrives with the fleet milestone. Empty state is a plain sentence.
+      hosts arrives with the fleet milestone. Empty state is a plain sentence
+      plus one honest, disabled action.
     -->
     <ScrollViewer Padding="16,12,16,16">
         <StackPanel Spacing="8">
             <Border Style="{StaticResource ArgusCard}">
                 <StackPanel Spacing="8">
-                    <TextBlock FontSize="16" FontWeight="SemiBold" Text="Paired hosts" />
-                    <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    <TextBlock Style="{StaticResource ArgusTitleStyle}" Text="Paired hosts" />
+                    <TextBlock Style="{StaticResource ArgusBodyStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                TextWrapping="Wrap"
                                Text="This machine is a sync-v1 host today (see Remote / Host). Viewer pairing — browsing and watching other Argus hosts from Windows — lands with the fleet milestone." />
                     <Button Content="Pair a host" IsEnabled="False" ToolTipService.ToolTip="Arrives with the fleet milestone" />

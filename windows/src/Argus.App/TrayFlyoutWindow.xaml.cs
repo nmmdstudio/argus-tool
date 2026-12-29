@@ -1,26 +1,26 @@
-using Argus.Core.DevTools;
 using Argus.Core.Models;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
 
 namespace Argus.App;
 
 /// <summary>
 /// System-tray flyout (DESIGN.md §3.2): 360 × 560, Desktop Acrylic backdrop,
-/// light-dismiss, fully keyboard operable (Esc dismisses; the Fluent focus
-/// visuals are never suppressed). Stop is two-step: the row button, then a
-/// <see cref="ContentDialog"/> naming the process, PID and port with the
-/// safe choice as the default button.
+/// light-dismiss, fully keyboard operable. Esc cancels an inline stop
+/// confirmation first, then dismisses the flyout. Stop is two-step without a
+/// modal (SYSTEM.md §4): the row button reveals an inline confirmation naming
+/// the process and PID; the safe choice starts with focus.
 /// </summary>
 public sealed partial class TrayFlyoutWindow : Window
 {
     private const int FlyoutWidth = 360;
     private const int FlyoutHeight = 560;
 
-    private ContentDialog? _dialog;
+    private FrameworkElement? _confirmingRow;
 
     public TrayFlyoutWindow()
     {
@@ -28,11 +28,12 @@ public sealed partial class TrayFlyoutWindow : Window
         SystemBackdrop = new DesktopAcrylicBackdrop();
         Title = "Argus";
 
-        // Light-dismiss: losing focus closes the flyout — unless a
-        // confirmation dialog owns the focus (showing it deactivates us).
-        Deactivated += (_, _) => CloseIfOpen();
+        // Light-dismiss: losing focus closes the flyout. The inline stop
+        // confirmation lives inside this window, so focus never leaves it
+        // while confirming.
+        Deactivated += (_, _) => Close();
 
-        // Keyboard: Esc dismisses (DESIGN.md §3.2).
+        // Keyboard: Esc cancels a pending stop confirmation, else dismisses.
         if (Content is UIElement root)
         {
             root.KeyDown += OnRootKeyDown;
@@ -67,64 +68,116 @@ public sealed partial class TrayFlyoutWindow : Window
         Activate();
     }
 
-    private void CloseIfOpen()
+    private void OnRootKeyDown(object sender, KeyRoutedEventArgs args)
     {
-        if (_dialog is not null)
+        if (args.Key != Windows.System.VirtualKey.Escape)
         {
-            return; // the confirmation dialog owns focus; closing now would cancel it
+            return;
+        }
+        args.Handled = true;
+        if (_confirmingRow is { } row)
+        {
+            CancelConfirmation(row);
+            return;
         }
         Close();
     }
 
-    private void OnRootKeyDown(object sender, KeyRoutedEventArgs args)
+    // MARK: - Inline stop confirmation (SYSTEM.md §4)
+
+    private void OnStopClicked(object sender, RoutedEventArgs e)
     {
-        if (args.Key == Windows.System.VirtualKey.Escape)
+        if (FindRowRoot(sender) is not { } row)
         {
-            args.Handled = true;
-            Close();
+            return;
+        }
+        _confirmingRow = row;
+        SetRowMode(row, confirming: true);
+        if (FindDescendant(row, "ConfirmCancelButton") is Button cancel)
+        {
+            cancel.Focus(FocusState.Keyboard); // safe choice has focus; Enter cancels
         }
     }
 
-    /// <summary>Two-step stop (DESIGN.md §3.2): confirmation dialog for system processes.</summary>
-    private async void OnStopClicked(object sender, RoutedEventArgs e)
+    private void OnCancelStopClicked(object sender, RoutedEventArgs e)
+    {
+        if (_confirmingRow is { } row)
+        {
+            CancelConfirmation(row);
+        }
+    }
+
+    private async void OnConfirmStopClicked(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: PortEntry port })
         {
             return;
         }
-
-        // The tray only offers the current user's ports; the decision that
-        // matters here is whether this is a critical process.
-        var requiresConfirmation = PortMonitor.EvaluateTermination(
-            port.Pid, port.ProcessName,
-            isCurrentUser: true,
-            selfPid: Environment.ProcessId)
-            is TerminationDecision.RequiresConfirmation;
-
-        if (requiresConfirmation)
+        if (_confirmingRow is { } row)
         {
-            var dialog = new ContentDialog
+            CancelConfirmation(row);
+        }
+        // The inline confirmation IS the user confirmation, including for
+        // system-owned processes; the runtime still enforces its policy.
+        await Runtime.StopPortProcessAsync(port, userConfirmedSystemProcess: true);
+    }
+
+    private void CancelConfirmation(FrameworkElement row)
+    {
+        _confirmingRow = null;
+        SetRowMode(row, confirming: false);
+    }
+
+    private static void SetRowMode(DependencyObject rowRoot, bool confirming)
+    {
+        if (FindDescendant(rowRoot, "RowContent") is FrameworkElement content)
+        {
+            content.Visibility = confirming ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (FindDescendant(rowRoot, "RowConfirm") is FrameworkElement confirm)
+        {
+            confirm.Visibility = confirming ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    /// <summary>Walks up from the clicked control to the row's template root.</summary>
+    private static DependencyObject? FindRowRoot(object? clicked)
+    {
+        if (clicked is not DependencyObject start)
+        {
+            return null;
+        }
+        var current = start;
+        while (current is not null)
+        {
+            if (current is FrameworkElement { Name: "PortRowRoot" })
             {
-                XamlRoot = Content?.XamlRoot,
-                Title = $"Stop {port.ProcessName}?",
-                Content = $"{port.ProcessName} (PID {port.Pid}) is listening on :{port.Port}. " +
-                          "This is a system or critical desktop process; stopping it may " +
-                          "close windows or destabilize your session.",
-                PrimaryButtonText = "Stop process",
-                CloseButtonText = "Cancel",
-                DefaultButton = ContentDialogButton.Close, // safe choice wins
-            };
-            _dialog = dialog;
-            var result = await dialog.ShowAsync();
-            _dialog = null;
-            if (result != ContentDialogResult.Primary)
+                return current;
+            }
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return null;
+    }
+
+    private static DependencyObject? FindDescendant(DependencyObject root, string name)
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is FrameworkElement { Name: var childName } && childName == name)
             {
-                return;
+                return child;
+            }
+            if (FindDescendant(child, name) is { } match)
+            {
+                return match;
             }
         }
-
-        await Runtime.StopPortProcessAsync(port, userConfirmedSystemProcess: requiresConfirmation);
+        return null;
     }
+
+    // MARK: - Footer
 
     private void OnOpenDashboardClicked(object sender, RoutedEventArgs e)
     {

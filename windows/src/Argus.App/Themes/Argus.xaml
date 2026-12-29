@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Argus theme file — the single token map for the Windows app (SYSTEM.md §7:
+  "each platform must have exactly one theme file"). Views reference these
+  keys by name only; a view that contains a hex literal, a raw font size or
+  off-scale spacing fails review.
+-->
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!--
+      Metric hues (SYSTEM.md v3 #4): CPU blue, memory green, GPU purple,
+      network teal, temperature orange — the Activity Monitor convention,
+      resolved through system brushes where WinUI has them. Sparklines and
+      icons ONLY; never on value text. High Contrast maps to the system
+      highlight / hot-track colours.
+    -->
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+            <SolidColorBrush x:Key="ArgusCpuBrush" Color="#0078D4" />
+            <SolidColorBrush x:Key="ArgusMemoryBrush" Color="#0F7B0F" />
+            <SolidColorBrush x:Key="ArgusGpuBrush" Color="#8B5CF6" />
+            <SolidColorBrush x:Key="ArgusNetworkBrush" Color="#0F6B6E" />
+            <SolidColorBrush x:Key="ArgusTemperatureBrush" Color="#C2410C" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+            <SolidColorBrush x:Key="ArgusCpuBrush" Color="#60CDFF" />
+            <SolidColorBrush x:Key="ArgusMemoryBrush" Color="#6CCB5F" />
+            <SolidColorBrush x:Key="ArgusGpuBrush" Color="#B4A0FF" />
+            <SolidColorBrush x:Key="ArgusNetworkBrush" Color="#4FD8C4" />
+            <SolidColorBrush x:Key="ArgusTemperatureBrush" Color="#FF9F0A" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="HighContrast">
+            <SolidColorBrush x:Key="ArgusCpuBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="ArgusMemoryBrush" Color="{ThemeResource SystemColorHottrackColor}" />
+            <SolidColorBrush x:Key="ArgusGpuBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="ArgusNetworkBrush" Color="{ThemeResource SystemColorHottrackColor}" />
+            <SolidColorBrush x:Key="ArgusTemperatureBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+        </ResourceDictionary>
+    </ResourceDictionary.ThemeDictionaries>
+
+    <!--
+      Typography (SYSTEM.md §2.3): one style per role, system sans + Cascadia
+      Mono, tabular digits everywhere. Hierarchy comes from size and weight —
+      never from colour or boxes.
+    -->
+    <Style x:Key="ArgusDisplayStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="Cascadia Mono" />
+        <Setter Property="FontSize" Value="28" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+    </Style>
+
+    <Style x:Key="ArgusValueStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="Cascadia Mono" />
+        <Setter Property="FontSize" Value="20" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+    </Style>
+
+    <Style x:Key="ArgusTitleStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="15" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+    </Style>
+
+    <Style x:Key="ArgusBodyStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+    </Style>
+
+    <Style x:Key="ArgusLabelStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+    </Style>
+
+    <Style x:Key="ArgusMetaStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="Cascadia Mono" />
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorTertiaryBrush}" />
+    </Style>
+
+    <!--
+      Panel (SYSTEM.md §2.4 + §4): system card fill + hairline stroke, 8 px
+      corners, 16 px padding. Borders over shadows — no elevation here;
+      the one shadow (elev.pop) belongs to popovers and menus only.
+    -->
+    <Style x:Key="ArgusCard" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Padding" Value="16" />
+    </Style>
+
+    <!--
+      Tag (SYSTEM.md §4): meta text in a hairline-bordered 4 px corner —
+      neutral only, never a filled coloured pill.
+    -->
+    <Style x:Key="ArgusNeutralTag" TargetType="Border">
+        <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="4" />
+        <Setter Property="Padding" Value="8,4" />
+    </Style>
+
+</ResourceDictionary>

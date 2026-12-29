@@ -11,11 +11,12 @@
     Title="Argus">
 
     <!--
-      Tray flyout (DESIGN.md §3.2): 360 × 560 light-dismiss window with a
-      Desktop Acrylic backdrop; compact tiles for CPU, memory, network, GPU
-      and thermal, then the listening-ports list, then Open Dashboard and
-      Settings. Every live value uses tabular digits; solid cards only —
-      no Mica/Acrylic on content (DESIGN.md §3.3).
+      Tray flyout (DESIGN.md §3.2 + SYSTEM.md §3.2): 360 × 560 light-dismiss
+      window with a Desktop Acrylic backdrop; compact tiles for CPU, memory,
+      network, GPU and thermal; then "Needs attention"; then the
+      listening-ports list; then Open Dashboard and Settings. Every live value
+      uses tabular digits and primary ink — metric hues never touch value text
+      (v3 #4).
     -->
     <Grid>
         <Grid.RowDefinitions>
@@ -25,114 +26,122 @@
 
         <ScrollViewer Grid.Row="0" Padding="12,12,12,4">
             <StackPanel Spacing="8">
-                <StackPanel.Resources>
-                    <Style x:Key="FlyoutTile" TargetType="Border">
-                        <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
-                        <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
-                        <Setter Property="BorderThickness" Value="1" />
-                        <Setter Property="CornerRadius" Value="8" />
-                        <Setter Property="Padding" Value="12" />
-                    </Style>
-                    <Style x:Key="FlyoutValue" TargetType="TextBlock">
-                        <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
-                        <Setter Property="FontSize" Value="20" />
-                        <Setter Property="FontWeight" Value="SemiBold" />
-                    </Style>
-                    <Style x:Key="FlyoutLabel" TargetType="TextBlock">
-                        <Setter Property="FontSize" Value="12" />
-                        <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
-                    </Style>
-                </StackPanel.Resources>
 
-                <Border Style="{StaticResource FlyoutTile}">
+                <Border Style="{StaticResource ArgusCard}" Padding="12">
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <StackPanel Spacing="2">
-                            <TextBlock Style="{StaticResource FlyoutLabel}" Text="CPU" />
-                            <TextBlock Style="{StaticResource FlyoutValue}"
+                        <StackPanel Spacing="4">
+                            <TextBlock Style="{StaticResource ArgusLabelStyle}" Text="CPU" />
+                            <TextBlock Style="{StaticResource ArgusValueStyle}"
                                        Text="{x:Bind app:TelemetryFormat.CpuPercent(Runtime.LatestSnapshot), Mode=OneWay}" />
                         </StackPanel>
-                        <StackPanel Grid.Column="1" Spacing="2">
-                            <TextBlock Style="{StaticResource FlyoutLabel}" Text="Memory" />
-                            <TextBlock Style="{StaticResource FlyoutValue}"
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock Style="{StaticResource ArgusLabelStyle}" Text="Memory" />
+                            <TextBlock Style="{StaticResource ArgusValueStyle}"
                                        Text="{x:Bind app:TelemetryFormat.MemoryUsedOverTotal(Runtime.LatestSnapshot), Mode=OneWay}" />
                         </StackPanel>
                     </Grid>
                 </Border>
 
-                <Border Style="{StaticResource FlyoutTile}">
+                <Border Style="{StaticResource ArgusCard}" Padding="12">
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <StackPanel Spacing="2">
-                            <TextBlock Style="{StaticResource FlyoutLabel}" Text="Download"
-                                       Foreground="{ThemeResource ArgusNetworkDownloadBrush}" />
-                            <TextBlock Style="{StaticResource FlyoutValue}"
+                        <StackPanel Spacing="4">
+                            <TextBlock Style="{StaticResource ArgusLabelStyle}" Text="↓ Download" />
+                            <TextBlock Style="{StaticResource ArgusValueStyle}"
                                        Text="{x:Bind app:TelemetryFormat.NetworkDown(Runtime.LatestSnapshot), Mode=OneWay}" />
                         </StackPanel>
-                        <StackPanel Grid.Column="1" Spacing="2">
-                            <TextBlock Style="{StaticResource FlyoutLabel}" Text="Upload"
-                                       Foreground="{ThemeResource ArgusNetworkUploadBrush}" />
-                            <TextBlock Style="{StaticResource FlyoutValue}"
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock Style="{StaticResource ArgusLabelStyle}" Text="↑ Upload" />
+                            <TextBlock Style="{StaticResource ArgusValueStyle}"
                                        Text="{x:Bind app:TelemetryFormat.NetworkUp(Runtime.LatestSnapshot), Mode=OneWay}" />
                         </StackPanel>
                     </Grid>
                 </Border>
 
-                <Border Style="{StaticResource FlyoutTile}">
+                <Border Style="{StaticResource ArgusCard}" Padding="12">
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <StackPanel Spacing="2">
-                            <TextBlock Style="{StaticResource FlyoutLabel}" Text="GPU" />
-                            <TextBlock Style="{StaticResource FlyoutValue}"
+                        <StackPanel Spacing="4">
+                            <TextBlock Style="{StaticResource ArgusLabelStyle}" Text="GPU" />
+                            <TextBlock Style="{StaticResource ArgusValueStyle}"
                                        Text="{x:Bind app:TelemetryFormat.GpuPercent(Runtime.LatestSnapshot), Mode=OneWay}" />
                         </StackPanel>
-                        <StackPanel Grid.Column="1" Spacing="2">
-                            <TextBlock Style="{StaticResource FlyoutLabel}" Text="Thermal" />
-                            <TextBlock Style="{StaticResource FlyoutValue}"
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock Style="{StaticResource ArgusLabelStyle}" Text="Thermal" />
+                            <TextBlock Style="{StaticResource ArgusValueStyle}"
                                        Text="{x:Bind app:TelemetryFormat.ThermalCelsius(Runtime.LatestSnapshot), Mode=OneWay}" />
                         </StackPanel>
                     </Grid>
                 </Border>
 
                 <!--
-                  Listening ports: each row carries a Stop button; stopping a
-                  system-owned or elevated process goes through a
-                  ContentDialog naming the process, PID and port, with the
-                  safe choice as the default button (code-behind).
+                  Needs attention (SYSTEM.md §3.2): quiet when the machine is
+                  healthy — one line, tertiary ink, no rows.
                 -->
-                <TextBlock Style="{StaticResource FlyoutLabel}" Margin="0,8,0,0" Text="Listening Ports" />
+                <TextBlock Style="{StaticResource ArgusLabelStyle}" Margin="0,8,0,0" Text="Needs attention" />
+                <TextBlock Style="{StaticResource ArgusLabelStyle}"
+                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                           Text="Nothing needs you." />
+
+                <!--
+                  Listening ports: each row carries a Stop button. Stop is
+                  two-step without a modal (SYSTEM.md §4): the row button
+                  reveals an inline confirmation naming the process and PID.
+                -->
+                <TextBlock Style="{StaticResource ArgusLabelStyle}" Margin="0,8,0,0" Text="Listening Ports" />
                 <ItemsControl x:Name="PortsList" ItemsSource="{x:Bind Runtime.Ports, Mode=OneWay}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="models:PortEntry">
-                            <Grid Padding="8,6" ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Typography.NumeralAlignment="Tabular"
-                                           FontWeight="SemiBold"
-                                           VerticalAlignment="Center"
-                                           Text="{x:Bind app:TelemetryFormat.Port(Port)}" />
-                                <StackPanel Grid.Column="1" Spacing="0" VerticalAlignment="Center">
-                                    <TextBlock Text="{x:Bind ProcessName}" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Style="{StaticResource FlyoutLabel}"
-                                               FontSize="11"
-                                               Text="{x:Bind app:TelemetryFormat.ProjectOrDash(Project)}" />
+                            <Grid x:Name="PortRowRoot" Padding="8,4">
+                                <Grid x:Name="RowContent" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Style="{StaticResource ArgusMetaStyle}"
+                                               VerticalAlignment="Center"
+                                               Text="{x:Bind app:TelemetryFormat.Port(Port)}" />
+                                    <StackPanel Grid.Column="1" Spacing="0" VerticalAlignment="Center">
+                                        <TextBlock Style="{StaticResource ArgusBodyStyle}"
+                                                   Text="{x:Bind ProcessName}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Style="{StaticResource ArgusLabelStyle}"
+                                                   Text="{x:Bind app:TelemetryFormat.ProjectOrDash(Project)}" />
+                                    </StackPanel>
+                                    <Button Grid.Column="2"
+                                            Content="Stop"
+                                            Click="OnStopClicked"
+                                            MinWidth="64" />
+                                </Grid>
+
+                                <!-- Inline confirmation (SYSTEM.md §4): names the target + PID;
+                                     the destructive button carries the critical brush. -->
+                                <StackPanel x:Name="RowConfirm"
+                                            Orientation="Horizontal"
+                                            Spacing="8"
+                                            Visibility="Collapsed"
+                                            VerticalAlignment="Center">
+                                    <TextBlock Style="{StaticResource ArgusBodyStyle}"
+                                               VerticalAlignment="Center"
+                                               Text="{x:Bind app:TelemetryFormat.StopQuestion(ProcessName, Pid)}" />
+                                    <Button x:Name="ConfirmStopButton"
+                                            Content="Stop"
+                                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                            Click="OnConfirmStopClicked" />
+                                    <Button x:Name="ConfirmCancelButton"
+                                            Content="Cancel"
+                                            Click="OnCancelStopClicked" />
                                 </StackPanel>
-                                <Button Grid.Column="2"
-                                        Content="Stop"
-                                        Click="OnStopClicked"
-                                        MinWidth="64" />
                             </Grid>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>

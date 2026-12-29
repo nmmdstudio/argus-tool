@@ -32,7 +32,9 @@ public sealed partial class SettingsPage : Page
 
     private void OnRuntimePropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(AppRuntime.AnalyticsOptOut) or nameof(AppRuntime.LaunchAtLoginEnabled))
+        if (e.PropertyName is nameof(AppRuntime.AnalyticsOptOut)
+            or nameof(AppRuntime.LaunchAtLoginEnabled)
+            or nameof(AppRuntime.Density))
         {
             SyncToggles();
         }
@@ -43,6 +45,7 @@ public sealed partial class SettingsPage : Page
         _syncingToggles = true;
         AnalyticsToggle.IsOn = Runtime.AnalyticsOptOut;
         LaunchAtLoginToggle.IsOn = Runtime.LaunchAtLoginEnabled;
+        DensitySelector.SelectedIndex = Runtime.Density == DensityOption.Dense ? 1 : 0;
         _syncingToggles = false;
     }
 
@@ -65,6 +68,18 @@ public sealed partial class SettingsPage : Page
         }
         Runtime.SetLaunchAtLogin(((ToggleSwitch)sender).IsOn);
         SyncToggles();
+    }
+
+    /// <summary>Density (SYSTEM.md §6): Calm default, Dense packs rows; persisted via AppRuntime.</summary>
+    private void OnDensitySelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingToggles)
+        {
+            return;
+        }
+        Runtime.Density = DensitySelector.SelectedIndex == 1
+            ? DensityOption.Dense
+            : DensityOption.Calm;
     }
 
     private async void OnExportCsvClicked(object sender, RoutedEventArgs e) =>

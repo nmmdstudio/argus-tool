@@ -33,6 +33,7 @@
   <!-- XAML compilation inputs (EnableDefaultPageItems is off to keep the list explicit). -->
   <ItemGroup>
     <ApplicationDefinition Include="App.xaml" SubType="Designer" />
+    <Page Include="Themes\Argus.xaml" SubType="Designer" Generator="XamlIntelliSenseFileGenerator" />
     <Page Include="MainWindow.xaml" SubType="Designer" Generator="XamlIntelliSenseFileGenerator" />
     <Page Include="TrayFlyoutWindow.xaml" SubType="Designer" Generator="XamlIntelliSenseFileGenerator" />
     <Page Include="Views\OverviewPage.xaml" SubType="Designer" Generator="XamlIntelliSenseFileGenerator" />
@@ -41,6 +42,7 @@
     <Page Include="Views\UpdatesPage.xaml" SubType="Designer" Generator="XamlIntelliSenseFileGenerator" />
     <Page Include="Views\FleetPage.xaml" SubType="Designer" Generator="XamlIntelliSenseFileGenerator" />
     <Page Include="Views\RemoteHostPage.xaml" SubType="Designer" Generator="XamlIntelliSenseFileGenerator" />
+    <Page Include="Views\LocalAIPage.xaml" SubType="Designer" Generator="XamlIntelliSenseFileGenerator" />
     <Page Include="Views\SettingsPage.xaml" SubType="Designer" Generator="XamlIntelliSenseFileGenerator" />
   </ItemGroup>
 

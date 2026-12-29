@@ -23,8 +23,7 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock Typography.NumeralAlignment="Tabular"
-                       Style="{StaticResource ArgusMetricLabel}"
+            <TextBlock Style="{StaticResource ArgusLabelStyle}"
                        VerticalAlignment="Center"
                        Text="{x:Bind app:TelemetryFormat.UpdatesSummary(Runtime.OutdatedPackages.Count), Mode=OneWay}" />
             <Button Grid.Column="1"
@@ -45,26 +44,27 @@
                 <ItemsRepeater ItemsSource="{x:Bind Runtime.OutdatedPackages, Mode=OneWay}">
                     <ItemsRepeater.ItemTemplate>
                         <DataTemplate x:DataType="models:OutdatedPackage">
-                            <Grid Padding="16,10" ColumnSpacing="12" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+                            <Grid Padding="16,8" ColumnSpacing="12" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Spacing="0" VerticalAlignment="Center">
-                                    <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock FontSize="12"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    <TextBlock Style="{StaticResource ArgusBodyStyle}"
+                                               Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Style="{StaticResource ArgusLabelStyle}"
                                                Text="{x:Bind app:TelemetryFormat.PackageSource(IsScoop)}" />
                                 </StackPanel>
-                                <TextBlock Grid.Column="1" Typography.NumeralAlignment="Tabular"
+                                <TextBlock Grid.Column="1"
+                                           Style="{StaticResource ArgusBodyStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                            VerticalAlignment="Center"
-                                           FontSize="13"
                                            Text="{x:Bind InstalledVersion}" />
-                                <TextBlock Grid.Column="2" Typography.NumeralAlignment="Tabular"
-                                           VerticalAlignment="Center"
+                                <TextBlock Grid.Column="2"
+                                           Style="{StaticResource ArgusBodyStyle}"
                                            FontWeight="SemiBold"
-                                           Foreground="{ThemeResource AccentFillColorDefaultBrush}"
+                                           VerticalAlignment="Center"
                                            Text="{x:Bind CurrentVersion}" />
                             </Grid>
                         </DataTemplate>

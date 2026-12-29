@@ -120,6 +120,24 @@ public actor MetricsStore {
         }
     }
 
+    /// One `module_samples` row (v2.sql, ADR-0007): a single metric of one
+    /// module at one tick. Decoding collapses the schema's storage ambiguity:
+    /// a stored `value_text` of exactly "true"/"false" reads back as `.bool` —
+    /// `.bool` and `.text` metrics share `value_text` per the v2.sql mapping.
+    public struct ModuleSampleRow: Sendable, Equatable {
+        public let moduleID: String
+        public let timestampMillis: Int64
+        public let key: String
+        public let value: ModuleMetricValue
+
+        public init(moduleID: String, timestampMillis: Int64, key: String, value: ModuleMetricValue) {
+            self.moduleID = moduleID
+            self.timestampMillis = timestampMillis
+            self.key = key
+            self.value = value
+        }
+    }
+
     public enum MetricsStoreError: Error, Sendable {
         /// The store was created with the in-memory `init()` and has no database.
         case noDatabase
@@ -195,6 +213,32 @@ public actor MetricsStore {
         );
 
         CREATE INDEX IF NOT EXISTS idx_raw_samples_ts ON raw_samples (ts_millis);
+        """
+
+    /// Canonical v2 DDL — mirrors `shared/schema/v2.sql`; keep both in sync.
+    /// Additive-only on top of v1: re-running is a no-op (`IF NOT EXISTS`), so
+    /// it is applied on every open for fresh and upgraded databases alike.
+    private static let v2SchemaSQL = """
+        CREATE TABLE IF NOT EXISTS module_samples (
+            id          INTEGER PRIMARY KEY,
+            module      TEXT    NOT NULL,
+            ts_millis   INTEGER NOT NULL,
+            key         TEXT    NOT NULL,
+            value_num   REAL,
+            value_text  TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_module_samples_mod_ts ON module_samples (module, ts_millis);
+
+        CREATE TABLE IF NOT EXISTS events (
+            id          INTEGER PRIMARY KEY,
+            ts_millis   INTEGER NOT NULL,
+            module      TEXT    NOT NULL,
+            kind        TEXT    NOT NULL,
+            text        TEXT    NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_events_ts ON events (ts_millis);
         """
 
     /// One wide row per `SystemSnapshot` (column order = shared/schema/v1.sql).
@@ -485,6 +529,158 @@ public actor MetricsStore {
         }
     }
 
+    // MARK: Module samples & events (v2 — ADR-0007)
+
+    /// Write one `module_samples` row per metric key of the snapshot, in a
+    /// single transaction (rolled back whole on any error). `.number` lands
+    /// in `value_num`; `.text` and `.bool` ("true"/"false") land in
+    /// `value_text` (v2.sql mapping). An empty metrics dict is a no-op.
+    public func record(moduleSnapshot: ModuleSnapshot) throws {
+        guard let db = handle?.pointer else { throw MetricsStoreError.noDatabase }
+        let tsMillis = Self.milliseconds(moduleSnapshot.timestamp)
+        try Self.exec(db, "BEGIN IMMEDIATE")
+        do {
+            try Self.withStatement(
+                db,
+                "INSERT INTO module_samples (module, ts_millis, key, value_num, value_text) VALUES (?, ?, ?, ?, ?)"
+            ) { stmt in
+                for key in moduleSnapshot.metrics.keys.sorted() {
+                    guard let value = moduleSnapshot.metrics[key] else { continue }
+                    try Self.bindText(stmt, 1, moduleSnapshot.moduleID)
+                    try Self.bindInt64(stmt, 2, tsMillis)
+                    try Self.bindText(stmt, 3, key)
+                    switch value {
+                    case .number(let number):
+                        try Self.bindDouble(stmt, 4, number)
+                        try Self.bindNull(stmt, 5)
+                    case .text(let text):
+                        try Self.bindNull(stmt, 4)
+                        try Self.bindText(stmt, 5, text)
+                    case .bool(let bool):
+                        try Self.bindNull(stmt, 4)
+                        try Self.bindText(stmt, 5, bool ? "true" : "false")
+                    }
+                    try Self.stepDone(stmt)
+                    sqlite3_reset(stmt)
+                    sqlite3_clear_bindings(stmt)
+                }
+            }
+            try Self.exec(db, "COMMIT")
+        } catch {
+            try? Self.exec(db, "ROLLBACK")
+            throw error
+        }
+    }
+
+    /// Reconstruct metric rows for one module over `[since, until]`,
+    /// ascending by time then key. Rows with both value columns NULL (never
+    /// written by this store) are skipped defensively.
+    public func queryModuleSamples(moduleID: String, since: Date, until: Date) throws -> [ModuleSampleRow] {
+        guard let db = handle?.pointer else { throw MetricsStoreError.noDatabase }
+        var rows: [ModuleSampleRow] = []
+        try Self.withStatement(
+            db,
+            """
+            SELECT ts_millis, key, value_num, value_text
+            FROM module_samples
+            WHERE module = ? AND ts_millis >= ? AND ts_millis <= ?
+            ORDER BY ts_millis ASC, key ASC
+            """
+        ) { stmt in
+            try Self.bindText(stmt, 1, moduleID)
+            try Self.bindInt64(stmt, 2, Self.milliseconds(since))
+            try Self.bindInt64(stmt, 3, Self.milliseconds(until))
+            try Self.stepRows(stmt) { stmt in
+                guard let value = Self.metricValue(
+                    num: Self.columnDouble(stmt, 2),
+                    text: Self.columnText(stmt, 3)
+                ) else { return }
+                rows.append(ModuleSampleRow(
+                    moduleID: moduleID,
+                    timestampMillis: Self.columnInt64(stmt, 0) ?? 0,
+                    key: Self.columnText(stmt, 1) ?? "",
+                    value: value
+                ))
+            }
+        }
+        return rows
+    }
+
+    /// Persist one `WorkstationEvent` row. The event's `id` is not stored —
+    /// the `events` table has no UUID column (v2.sql); `queryEvents` derives
+    /// identity from the rowid.
+    public func record(event: WorkstationEvent) throws {
+        guard let db = handle?.pointer else { throw MetricsStoreError.noDatabase }
+        try Self.withStatement(
+            db,
+            "INSERT INTO events (ts_millis, module, kind, text) VALUES (?, ?, ?, ?)"
+        ) { stmt in
+            try Self.bindInt64(stmt, 1, Self.milliseconds(event.timestamp))
+            try Self.bindText(stmt, 2, event.moduleID)
+            try Self.bindText(stmt, 3, event.kind)
+            try Self.bindText(stmt, 4, event.text)
+            try Self.stepDone(stmt)
+        }
+    }
+
+    /// Latest events, newest first (ties: later insert first), capped at
+    /// `limit`. Each row's `WorkstationEvent.id` is re-derived deterministically
+    /// from the rowid (see `record(event:)`), so repeated queries return
+    /// identical identity.
+    public func queryEvents(limit: Int = 50) throws -> [WorkstationEvent] {
+        guard let db = handle?.pointer else { throw MetricsStoreError.noDatabase }
+        var events: [WorkstationEvent] = []
+        try Self.withStatement(
+            db,
+            """
+            SELECT id, ts_millis, module, kind, text
+            FROM events
+            ORDER BY ts_millis DESC, id DESC
+            LIMIT ?
+            """
+        ) { stmt in
+            try Self.bindInt64(stmt, 1, Int64(limit))
+            try Self.stepRows(stmt) { stmt in
+                events.append(WorkstationEvent(
+                    id: Self.syntheticEventUUID(rowID: Self.columnInt64(stmt, 0) ?? 0),
+                    timestamp: Date(
+                        timeIntervalSince1970: Double(Self.columnInt64(stmt, 1) ?? 0) / 1000.0
+                    ),
+                    moduleID: Self.columnText(stmt, 2) ?? "",
+                    kind: Self.columnText(stmt, 3) ?? "",
+                    text: Self.columnText(stmt, 4) ?? ""
+                ))
+            }
+        }
+        return events
+    }
+
+    /// `value_num` wins; a `value_text` of exactly "true"/"false" decodes as
+    /// `.bool` (v2.sql stores booleans as text), anything else as `.text`.
+    /// Both NULL has no representable value — callers skip such rows.
+    private static func metricValue(num: Double?, text: String?) -> ModuleMetricValue? {
+        if let num { return .number(num) }
+        guard let text else { return nil }
+        switch text {
+        case "true": return .bool(true)
+        case "false": return .bool(false)
+        default: return .text(text)
+        }
+    }
+
+    /// Stable pseudo-UUID from the `events` rowid: the table has no UUID
+    /// column (v2.sql), so identity is the row. The rowid's hex, zero-padded
+    /// into the 8-4-4-4-12 shape, is always a valid UUID string (not
+    /// RFC-4122 versioned).
+    private static func syntheticEventUUID(rowID: Int64) -> UUID {
+        let hex = String(format: "%032llX", UInt64(bitPattern: rowID))
+        let start = hex.startIndex
+        func part(_ offset: Int, _ count: Int) -> String {
+            String(hex[hex.index(start, offsetBy: offset)..<hex.index(start, offsetBy: offset + count)])
+        }
+        return UUID(uuidString: "\(part(0, 8))-\(part(8, 4))-\(part(12, 4))-\(part(16, 4))-\(part(20, 12))")!
+    }
+
     // MARK: Stats
 
     public func stats() throws -> StoreStats {
@@ -750,6 +946,16 @@ public actor MetricsStore {
             try withStatement(
                 db,
                 "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at_millis) VALUES (1, 'v1-baseline', ?)"
+            ) { stmt in
+                try bindInt64(stmt, 1, milliseconds(Date()))
+                try stepDone(stmt)
+            }
+            // v2 (ADR-0007): applied right after the v1 baseline; idempotent,
+            // so already-upgraded databases re-run it as a no-op.
+            try exec(db, v2SchemaSQL)
+            try withStatement(
+                db,
+                "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at_millis) VALUES (2, 'v2-workstation-modules', ?)"
             ) { stmt in
                 try bindInt64(stmt, 1, milliseconds(Date()))
                 try stepDone(stmt)

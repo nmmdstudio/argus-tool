@@ -331,7 +331,7 @@ private fun PasteManualTab(
         )
 
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            val options = listOf(SyncPermission.RO to "Read-only (RO)", SyncPermission.RW to "Remote stop (RW)")
+            val options = listOf(SyncPermission.RO to "Read-only (ro)", SyncPermission.RW to "Remote stop (rw)")
             options.forEachIndexed { index, (option, label) ->
                 SegmentedButton(
                     selected = permission == option,

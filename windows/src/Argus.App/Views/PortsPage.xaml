@@ -12,7 +12,8 @@
 
     <!--
       Ports (ADR-004): listening sockets with owning process + project label.
-      Stop is always two-step; the button alone never kills (DESIGN.md §7).
+      Stop is two-step without a modal (SYSTEM.md §4): the row button reveals
+      an inline confirmation naming the target and PID — never auto-confirm.
     -->
     <Grid Padding="16,12,16,16" RowSpacing="8">
         <Grid.RowDefinitions>
@@ -25,8 +26,7 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock Typography.NumeralAlignment="Tabular"
-                       Style="{StaticResource ArgusMetricLabel}"
+            <TextBlock Style="{StaticResource ArgusLabelStyle}"
                        VerticalAlignment="Center"
                        Text="{x:Bind app:TelemetryFormat.PortsSummary(Runtime.Ports.Count), Mode=OneWay}" />
             <Button Grid.Column="1" Content="Rescan" Click="OnRescanClicked" />
@@ -34,46 +34,73 @@
 
         <Border Grid.Row="1" Style="{StaticResource ArgusCard}" Padding="0">
             <ScrollViewer>
-                <ItemsRepeater x:Name="PortsRepeater" ItemsSource="{x:Bind Runtime.Ports, Mode=OneWay}">
-                    <ItemsRepeater.ItemTemplate>
+                <!-- ItemsControl (not a recycler): inline per-row confirm state
+                     must never leak into a recycled row. -->
+                <ItemsControl ItemsSource="{x:Bind Runtime.Ports, Mode=OneWay}">
+                    <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="models:PortEntry">
-                            <Grid Padding="16,10" ColumnSpacing="12" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
+                            <Grid x:Name="PortRowRoot"
+                                  Padding="16,8"
+                                  BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                  BorderThickness="0,0,0,1">
+                                <Grid x:Name="RowContent" ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
 
-                                <TextBlock Typography.NumeralAlignment="Tabular"
-                                           FontSize="16" FontWeight="SemiBold"
-                                           VerticalAlignment="Center"
-                                           Text="{x:Bind app:TelemetryFormat.Port(Port)}" />
+                                    <TextBlock Style="{StaticResource ArgusValueStyle}"
+                                               VerticalAlignment="Center"
+                                               Text="{x:Bind app:TelemetryFormat.Port(Port)}" />
 
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="0">
-                                    <TextBlock Text="{x:Bind ProcessName}" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock FontSize="12"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                               Text="{x:Bind app:TelemetryFormat.ProjectOrDash(Project)}" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="0">
+                                        <TextBlock Style="{StaticResource ArgusBodyStyle}"
+                                                   Text="{x:Bind ProcessName}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Style="{StaticResource ArgusLabelStyle}"
+                                                   Text="{x:Bind app:TelemetryFormat.ProjectOrDash(Project)}" />
+                                    </StackPanel>
+
+                                    <TextBlock Grid.Column="2"
+                                               Style="{StaticResource ArgusMetaStyle}"
+                                               VerticalAlignment="Center"
+                                               Text="{x:Bind app:TelemetryFormat.Pid(Pid)}" />
+
+                                    <Button Grid.Column="3" Content="Stop" Click="OnStopClicked" MinWidth="72" />
+                                </Grid>
+
+                                <!-- Inline confirmation (SYSTEM.md §4): names the target + PID;
+                                     the destructive button carries the critical brush. -->
+                                <StackPanel x:Name="RowConfirm"
+                                            Orientation="Horizontal"
+                                            Spacing="8"
+                                            Visibility="Collapsed"
+                                            VerticalAlignment="Center">
+                                    <TextBlock Style="{StaticResource ArgusBodyStyle}"
+                                               VerticalAlignment="Center"
+                                               Text="{x:Bind app:TelemetryFormat.StopQuestion(ProcessName, Pid)}" />
+                                    <Button x:Name="ConfirmStopButton"
+                                            Content="Stop"
+                                            MinWidth="72"
+                                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                            Click="OnConfirmStopClicked" />
+                                    <Button x:Name="ConfirmCancelButton"
+                                            Content="Cancel"
+                                            MinWidth="72"
+                                            Click="OnCancelStopClicked" />
                                 </StackPanel>
-
-                                <TextBlock Grid.Column="2" Typography.NumeralAlignment="Tabular"
-                                           FontSize="12"
-                                           VerticalAlignment="Center"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                           Text="{x:Bind app:TelemetryFormat.Pid(Pid)}" />
-
-                                <Button Grid.Column="3" Content="Stop" Click="OnStopClicked" MinWidth="72" />
                             </Grid>
                         </DataTemplate>
-                    </ItemsRepeater.ItemTemplate>
-                </ItemsRepeater>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
             </ScrollViewer>
         </Border>
 
-        <!-- Empty state (DESIGN.md §1.1): plain sentence, no decoration. -->
+        <!-- Empty state (SYSTEM.md §4): plain sentence, no decoration. -->
         <TextBlock x:Name="EmptyState"
                    Grid.Row="1"
+                   Style="{StaticResource ArgusBodyStyle}"
                    Text="Nothing is listening. Ports appear here as dev servers come up."
                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                    HorizontalAlignment="Center"

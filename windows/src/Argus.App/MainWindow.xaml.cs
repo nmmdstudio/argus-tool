@@ -2,6 +2,7 @@ using Argus.App.Views;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Windows.Graphics;
 
 namespace Argus.App;
@@ -9,13 +10,27 @@ namespace Argus.App;
 /// <summary>
 /// Dashboard shell (DESIGN.md §3.1): 1200 × 800 default, Mica (BaseAlt)
 /// backdrop with the Windows 10 solid fallback handled by the system,
-/// TitleBar control, left NavigationView over the seven Argus pages.
+/// TitleBar control, left NavigationView grouped per SYSTEM.md §3.1
+/// (Machine · AI · Fleet · Me), and a Ctrl+K quick-jump into the search box.
 /// </summary>
 public sealed partial class MainWindow : Window
 {
     private const int DefaultWidth = 1200;
     private const int DefaultHeight = 800;
     private bool _appliedDefaultSize;
+
+    /// <summary>Quick-jump targets behind Ctrl+K (SYSTEM.md §4 command palette).</summary>
+    private static readonly (string Label, string Tag)[] QuickJumpTargets =
+    [
+        ("Overview", "overview"),
+        ("Hardware", "hardware"),
+        ("Ports", "ports"),
+        ("Updates", "updates"),
+        ("Local AI", "localai"),
+        ("Devices", "fleet"),
+        ("Remote / Host", "remotehost"),
+        ("Settings", "settings"),
+    ];
 
     public MainWindow()
     {
@@ -63,6 +78,7 @@ public sealed partial class MainWindow : Window
         "hardware" => typeof(HardwarePage),
         "ports" => typeof(PortsPage),
         "updates" => typeof(UpdatesPage),
+        "localai" => typeof(LocalAIPage),
         "fleet" => typeof(FleetPage),
         "remotehost" => typeof(RemoteHostPage),
         "settings" => typeof(SettingsPage),
@@ -86,6 +102,49 @@ public sealed partial class MainWindow : Window
             .SuppressNavigationTransitionInfo());
     }
 
+    // MARK: - Ctrl+K quick jump (SYSTEM.md §4)
+
+    /// <summary>Ctrl+K lands in the search box; Enter on a match navigates.</summary>
+    private void OnQuickJumpInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        SearchBox.Focus(FocusState.Keyboard);
+    }
+
+    private void OnSearchQueryChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput)
+        {
+            return;
+        }
+        var query = sender.Text.Trim();
+        sender.ItemsSource = query.Length == 0
+            ? null
+            : QuickJumpTargets
+                .Where(target => target.Label.Contains(query, System.StringComparison.OrdinalIgnoreCase))
+                .Select(target => target.Label)
+                .ToList();
+    }
+
+    private void OnSearchQuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    {
+        if (args.QueryText.Trim() is not { Length: > 0 } query)
+        {
+            sender.ItemsSource = null;
+            return;
+        }
+        var match = QuickJumpTargets.FirstOrDefault(target =>
+            target.Label.Equals(query, System.StringComparison.OrdinalIgnoreCase));
+        match ??= QuickJumpTargets.FirstOrDefault(target =>
+            target.Label.Contains(query, System.StringComparison.OrdinalIgnoreCase));
+        sender.ItemsSource = null;
+        sender.Text = string.Empty;
+        if (match.Tag is { } tag)
+        {
+            Navigate(PageForTag(tag), tag);
+        }
+    }
+
     private void UpdateSelectionFromFrame()
     {
         var pageType = ContentFrame.CurrentSourcePageType;
@@ -94,6 +153,7 @@ public sealed partial class MainWindow : Window
             var type when type == typeof(HardwarePage) => NavHardware,
             var type when type == typeof(PortsPage) => NavPorts,
             var type when type == typeof(UpdatesPage) => NavUpdates,
+            var type when type == typeof(LocalAIPage) => NavLocalAI,
             var type when type == typeof(FleetPage) => NavFleet,
             var type when type == typeof(RemoteHostPage) => NavRemoteHost,
             var type when type == typeof(SettingsPage) => (NavigationViewItem?)RootNav.SettingsItem,

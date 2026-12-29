@@ -79,15 +79,15 @@ class OpenAndSchemaTests(StoreFixture):
         )
         self.assertEqual(
             probe.execute(
-                "SELECT version, name FROM schema_migrations"
-            ).fetchone(),
-            (1, "v1-baseline"),
+                "SELECT version, name FROM schema_migrations ORDER BY version"
+            ).fetchall(),
+            [(1, "v1-baseline"), (2, "v2-workstation-modules")],
         )
-        # Reopening the same database must not duplicate the baseline row.
+        # Reopening the same database must not duplicate migration rows.
         reopen = MetricsStore(self.path)
         try:
             self.assertEqual(
-                probe.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0], 1
+                probe.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0], 2
             )
         finally:
             reopen.close()

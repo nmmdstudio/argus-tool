@@ -111,6 +111,10 @@ public static class TelemetryFormat
 
     public static string Pid(int pid) => pid.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
+    /// <summary>Inline stop confirmation (SYSTEM.md §4): names the target and its PID.</summary>
+    public static string StopQuestion(string processName, int pid) =>
+        $"Stop {processName} (pid {pid})?";
+
     public static string ProjectOrDash(string? project) =>
         string.IsNullOrEmpty(project) ? "—" : project;
 
