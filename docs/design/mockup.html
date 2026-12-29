@@ -1,0 +1,606 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Argus — UI v2 "Instrument" reference</title>
+<style>
+:root{
+  --base:#F6F5F2;--raised:#FFFFFF;--sunken:#EEEDE9;--line:#E3E1DB;--line2:#CFCCC4;
+  --ink:#1C1B19;--ink2:#5F5D57;--ink3:#8F8C84;
+  --accent:#B4690E;--ok:#2F7D4F;--warn:#A86A00;--bad:#B3362B;
+  --pop:0 8px 24px rgb(0 0 0/.12);
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI Variable","Segoe UI",Inter,Roboto,sans-serif;
+  --mono:ui-monospace,"SF Mono","Cascadia Mono","JetBrains Mono",Menlo,monospace;
+}
+[data-theme=dark]{
+  --base:#111110;--raised:#1A1A18;--sunken:#0C0C0B;--line:#262624;--line2:#3A3936;
+  --ink:#EDECE8;--ink2:#A3A19A;--ink3:#6E6C66;
+  --accent:#E0A050;--ok:#6CC08A;--warn:#E3B341;--bad:#F07A6E;--pop:0 8px 24px rgb(0 0 0/.4);
+}
+*{box-sizing:border-box;margin:0}
+body{background:var(--sunken);color:var(--ink);font:400 13px/18px var(--sans);padding:32px;font-variant-numeric:tabular-nums}
+.doc{max-width:1240px;min-width:1200px;margin:0 auto}
+.doc>header{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:24px}
+h1{font-size:15px;line-height:20px;font-weight:600}
+.doc>header p{color:var(--ink2)}
+.section-t{font-size:12px;font-weight:500;color:var(--ink3);margin:48px 0 12px}
+button{font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:4px;padding:4px 12px;cursor:pointer;transition:background 80ms}
+button:hover{background:var(--sunken)}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button.primary{background:var(--ink);color:var(--raised);border-color:var(--ink)}
+button.quiet{border-color:transparent;color:var(--ink2);padding:4px 8px}
+button.danger{border-color:transparent;color:var(--bad);padding:4px 8px}
+.mono{font-family:var(--mono)}
+.meta{font:400 11px/14px var(--mono);color:var(--ink3)}
+.u{font:400 11px/14px var(--mono);color:var(--ink3);margin-left:2px}
+.dim{color:var(--ink2)}.dim3{color:var(--ink3)}
+.st{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink2)}
+.st::before{content:"";width:6px;height:6px;background:var(--ok)}
+.st.warn::before{background:var(--warn)}.st.bad::before{background:var(--bad)}
+.st.unk::before{background:none;border:1px solid var(--ink3)}
+.st.warn{color:var(--warn)}.st.bad{color:var(--bad)}
+.tag{font:400 11px/14px var(--mono);border:1px solid var(--line);border-radius:4px;padding:1px 6px;color:var(--ink2);white-space:nowrap}
+.kbd{font:400 11px/14px var(--mono);color:var(--ink3);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+
+/* window */
+.win{background:var(--base);border:1px solid var(--line2);border-radius:8px;overflow:hidden;display:grid;grid-template-columns:200px 1fr;height:800px}
+.side{border-right:1px solid var(--line);padding:12px 8px;display:flex;flex-direction:column;gap:16px;background:var(--base)}
+.lights{display:flex;gap:8px;padding:4px 8px 4px}
+.lights i{width:12px;height:12px;border-radius:50%;background:var(--line2)}
+.grp b{display:block;font-size:12px;font-weight:500;color:var(--ink3);padding:0 8px 4px}
+.nav{display:flex;align-items:center;gap:8px;width:100%;border:0;padding:6px 8px;border-radius:4px;color:var(--ink2);text-align:left}
+.nav svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.5}
+.nav.on{background:var(--raised);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
+.nav .n{margin-left:auto;font:400 11px var(--mono);color:var(--ink3)}
+.side .foot{margin-top:auto;padding:0 8px}
+.main{overflow:auto;display:flex;flex-direction:column}
+.statusline{display:flex;align-items:center;gap:16px;padding:12px 24px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--base);z-index:1}
+.statusline h2{font-size:15px;font-weight:600}
+.statusline .sp{flex:1}
+.live{display:inline-flex;align-items:center;gap:6px}
+.live::before{content:"";width:6px;height:6px;background:var(--accent)}
+.view{padding:16px 24px 32px;display:none}
+.view.on{display:block}
+.grid{display:grid;grid-template-columns:repeat(12,1fr);gap:12px}
+.panel{background:var(--raised);border:1px solid var(--line);border-radius:8px;padding:16px;min-width:0}
+.ph{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:12px;gap:12px}
+.ph h3{font-size:13px;font-weight:600}
+.c12{grid-column:span 12}.c8{grid-column:span 8}.c7{grid-column:span 7}.c6{grid-column:span 6}.c5{grid-column:span 5}.c4{grid-column:span 4}.c3{grid-column:span 3}
+/* metrics */
+.metrics{display:grid;grid-template-columns:repeat(6,1fr);border:1px solid var(--line);border-radius:8px;background:var(--raised)}
+.metric{padding:12px 16px;border-left:1px solid var(--line)}
+.metric:first-child{border-left:0}
+.metric .l{font-size:12px;font-weight:500;color:var(--ink2);display:flex;justify-content:space-between}
+.metric .v{font:500 20px/24px var(--mono);margin-top:4px}
+.metric.warn .v{color:var(--warn)}
+.metric svg{display:block;width:100%;height:24px;margin-top:8px}
+.spark{fill:none;stroke:var(--ink3);stroke-width:1}
+/* table */
+table{width:100%;border-collapse:collapse}
+th{font-size:12px;font-weight:500;color:var(--ink3);text-align:left;padding:0 8px 8px;border-bottom:1px solid var(--line)}
+td{padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td.r,th.r{text-align:right}
+td.num{font-family:var(--mono);text-align:right}
+tbody tr:hover{background:var(--sunken)}
+tbody tr .act{visibility:hidden}
+tbody tr:hover .act,tbody tr:focus-within .act{visibility:visible}
+tr.sel td:first-child{box-shadow:inset 2px 0 0 var(--accent)}
+.att{display:flex;gap:12px;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--line)}
+.att:last-child{border-bottom:0}
+.att .t{flex:1}
+.big{font:500 28px/32px var(--mono)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 16px}
+.kv dt{color:var(--ink2)}.kv dd{font-family:var(--mono);text-align:right}
+.bar{height:4px;background:var(--sunken);border-radius:2px;overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:var(--ink3)}
+.bar.w i{background:var(--warn)}
+.chart{width:100%;height:160px;display:block}
+.chart .ax{stroke:var(--line);stroke-width:1}
+.chart text{fill:var(--ink3);font:10px var(--mono)}
+.chart .s1{fill:none;stroke:var(--ink);stroke-width:1.5}
+.chart .s2{fill:none;stroke:var(--ink3);stroke-width:1;stroke-dasharray:3 3}
+.chart .hl{fill:none;stroke:var(--accent);stroke-width:1.5}
+.hint{padding:8px 12px;border-left:2px solid var(--warn);background:var(--sunken);border-radius:0 4px 4px 0;margin-top:12px}
+.empty{color:var(--ink3);padding:4px 0}
+.log{background:var(--sunken);border-radius:4px;padding:12px;font:400 11px/16px var(--mono);color:var(--ink2);height:132px;overflow:hidden}
+/* popover + phones row */
+.row{display:flex;gap:32px;align-items:flex-start;flex-wrap:wrap}
+.popover{width:360px;height:560px;background:var(--raised);border:1px solid var(--line2);border-radius:8px;box-shadow:var(--pop);display:flex;flex-direction:column;overflow:hidden}
+.pop-h{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.pop-g{display:grid;grid-template-columns:repeat(3,1fr);border-bottom:1px solid var(--line)}
+.pop-g>div{padding:8px 16px;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+.pop-g>div:nth-child(3n){border-right:0}.pop-g>div:nth-child(n+4){border-bottom:0}
+.pop-g .l{font-size:12px;color:var(--ink2)}.pop-g .v{font:500 17px/22px var(--mono)}
+.pop-s{padding:8px 16px;border-bottom:1px solid var(--line)}
+.pop-s h4{font-size:12px;font-weight:500;color:var(--ink3);margin-bottom:6px}
+.pr{display:flex;align-items:center;gap:8px;padding:2px 0;min-height:28px}
+.pr .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pop-f{margin-top:auto;display:flex;justify-content:space-between;padding:8px 12px;border-top:1px solid var(--line)}
+.phone{width:300px;height:620px;border:1px solid var(--line2);border-radius:40px;background:var(--base);padding:12px;display:flex;flex-direction:column;overflow:hidden}
+.phone .sb{display:flex;justify-content:space-between;padding:6px 18px 10px;font:600 13px var(--sans)}
+.phone .ttl{font-size:24px;line-height:30px;font-weight:600;padding:4px 8px 12px}
+.phone .list{background:var(--raised);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.prow{display:flex;align-items:center;gap:10px;padding:0 12px;min-height:52px;border-bottom:1px solid var(--line)}
+.prow:last-child{border-bottom:0}
+.prow .n{flex:1;min-width:0}
+.prow .n b{display:block;font-weight:500;font-size:15px}
+.prow .v{font:500 15px var(--mono);text-align:right}
+.tabs{margin-top:auto;display:flex;justify-content:space-around;border-top:1px solid var(--line);padding:10px 0 6px}
+.tabs span{font-size:11px;color:var(--ink3);display:flex;flex-direction:column;align-items:center;gap:3px}
+.tabs span.on{color:var(--accent)}
+.tabs svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.5}
+.phead{padding:0 8px 8px;font-size:13px;color:var(--ink3)}
+/* palette */
+.palette{width:560px;background:var(--raised);border:1px solid var(--line2);border-radius:8px;box-shadow:var(--pop)}
+.palette input{width:100%;border:0;border-bottom:1px solid var(--line);background:none;padding:14px 16px;font:inherit;font-size:15px;color:var(--ink);outline:none}
+.palette .g{padding:8px}
+.palette .g b{display:block;font-size:12px;font-weight:500;color:var(--ink3);padding:4px 8px}
+.palette .it{display:flex;gap:8px;padding:6px 8px;border-radius:4px}
+.palette .it.on{background:var(--sunken);box-shadow:inset 2px 0 0 var(--accent)}
+.palette .it span:first-child{flex:1}
+.tokens{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.tok{background:var(--raised);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.tok i{display:block;height:40px;border-bottom:1px solid var(--line)}
+.tok div{padding:8px 12px}
+</style>
+</head>
+<body>
+<div class="doc">
+<header>
+  <div><h1>Argus UI v2 — "Instrument"</h1><p>Reference mockup for docs/design/SYSTEM.md. Sample data only.</p></div>
+  <button id="theme">Dark</button>
+</header>
+
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-grid" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5"/><rect x="9" y="2" width="5" height="5"/><rect x="2" y="9" width="5" height="5"/><rect x="9" y="9" width="5" height="5"/></symbol>
+  <symbol id="i-cpu" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8"/><path d="M6 1v3M10 1v3M6 12v3M10 12v3M1 6h3M1 10h3M12 6h3M12 10h3"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 16 16"><path d="M5 1v4M11 1v4M3 5h10v3a5 5 0 0 1-10 0zM8 13v2"/></symbol>
+  <symbol id="i-box" viewBox="0 0 16 16"><path d="M2 5l6-3 6 3v6l-6 3-6-3zM2 5l6 3 6-3M8 8v6"/></symbol>
+  <symbol id="i-disk" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1"/><path d="M2 10h12"/><circle cx="11.5" cy="11.5" r=".5"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 16 16"><path d="M2 12l3-4 3 2 3-6 3 3"/></symbol>
+  <symbol id="i-meter" viewBox="0 0 16 16"><path d="M2 12a6 6 0 0 1 12 0M8 12l3-4"/></symbol>
+  <symbol id="i-tool" viewBox="0 0 16 16"><path d="M10 2a3 3 0 0 0-3 4L2 11l3 3 5-5a3 3 0 0 0 4-3l-2 1-2-2z"/></symbol>
+  <symbol id="i-net" viewBox="0 0 16 16"><circle cx="8" cy="3" r="1.5"/><circle cx="3" cy="13" r="1.5"/><circle cx="13" cy="13" r="1.5"/><path d="M8 4.5v4M8 8.5L3.8 12M8 8.5l4.2 3.5"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="11" rx="1"/><path d="M2 7h12M5 1v3M11 1v3"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 16 16"><path d="M4 11V7a4 4 0 0 1 8 0v4l1 1H3zM7 14h2"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.5 1.5M11.5 11.5L13 13M3 13l1.5-1.5M11.5 4.5L13 3"/></symbol>
+</svg>
+
+<div class="section-t">Desktop main window · 1200 × 800 · click the sidebar</div>
+<div class="win">
+  <aside class="side">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <div class="grp"><b>Machine</b>
+      <button class="nav on" data-v="overview"><svg><use href="#i-grid"/></svg>Overview</button>
+      <button class="nav" data-v="ports"><svg><use href="#i-plug"/></svg>Ports<span class="n">7</span></button>
+      <button class="nav" data-v="containers"><svg><use href="#i-box"/></svg>Containers &amp; VMs<span class="n">9</span></button>
+      <button class="nav" data-v="storage"><svg><use href="#i-disk"/></svg>Storage</button>
+      <button class="nav" data-v="workstation"><svg><use href="#i-tool"/></svg>Workstation</button>
+    </div>
+    <div class="grp"><b>AI</b>
+      <button class="nav" data-v="ai"><svg><use href="#i-spark"/></svg>Local AI</button>
+      <button class="nav" data-v="usage"><svg><use href="#i-meter"/></svg>Usage</button>
+    </div>
+    <div class="grp"><b>Fleet</b>
+      <button class="nav" data-v="devices"><svg><use href="#i-net"/></svg>Devices<span class="n">6</span></button>
+    </div>
+    <div class="grp"><b>Me</b>
+      <button class="nav" data-v="weekly"><svg><use href="#i-cal"/></svg>Weekly</button>
+      <button class="nav" data-v="alerts"><svg><use href="#i-bell"/></svg>Alerts<span class="n">2</span></button>
+    </div>
+    <div class="foot meta">Search <span class="kbd">⌘K</span></div>
+  </aside>
+
+  <main class="main">
+    <div class="statusline">
+      <h2 id="vt">Overview</h2>
+      <span class="mono dim">studio</span><span class="tag">LAN</span><span class="meta">up 12 d 4 h</span>
+      <span class="sp"></span>
+      <span class="live meta">2 s ago</span>
+    </div>
+
+    <!-- OVERVIEW -->
+    <section class="view on" id="overview">
+      <div class="metrics" id="metrics"></div>
+      <div class="grid" style="margin-top:12px">
+        <div class="panel c7">
+          <div class="ph"><h3>Needs attention</h3><span class="meta">2 of 31 checks</span></div>
+          <div class="att"><span class="st warn">warn</span><span class="t">Data volume full in ~9 days at the current rate</span><span class="meta">+18 GB/wk</span><button class="quiet">Storage</button></div>
+          <div class="att"><span class="st warn">aging</span><span class="t">Time Machine backup is 3 days old</span><span class="meta">last Sat 22:10</span><button class="quiet">Open</button></div>
+        </div>
+        <div class="panel c5">
+          <div class="ph"><h3>Local AI</h3><span class="meta">ollama 0.9.2</span></div>
+          <div style="display:flex;align-items:baseline;gap:8px"><span class="big">81.4</span><span class="u">tok/s decode</span></div>
+          <div class="meta" style="margin-top:4px">qwen3-coder:30b-q4 · TTFT 210 ms · p50 1 h 76.9</div>
+          <div class="bar" style="margin-top:12px"><i style="width:62%"></i></div>
+          <div class="meta" style="margin-top:4px">Model memory 19.8 / 32.0 GB</div>
+        </div>
+        <div class="panel c7">
+          <div class="ph"><h3>Listening</h3><button class="quiet">All ports</button></div>
+          <table><thead><tr><th>Port</th><th>Process</th><th>Project</th><th class="r">Uptime</th><th></th></tr></thead>
+          <tbody>
+            <tr><td class="mono">:3000</td><td>node</td><td>argus-site <span class="meta">main</span></td><td class="num">2 h</td><td class="r"><button class="danger act">Stop</button></td></tr>
+            <tr><td class="mono">:5173</td><td>vite</td><td>argus-mockup <span class="meta">ui-v2</span></td><td class="num">14 min</td><td class="r"><button class="danger act">Stop</button></td></tr>
+            <tr><td class="mono">:11434</td><td>ollama</td><td class="dim3">—</td><td class="num">12 d</td><td class="r"><button class="danger act">Stop</button></td></tr>
+            <tr><td class="mono">:5432</td><td>postgres</td><td>docker · db-1</td><td class="num">3 d</td><td class="r"><button class="danger act">Stop</button></td></tr>
+          </tbody></table>
+        </div>
+        <div class="panel c5">
+          <div class="ph"><h3>Fleet</h3><span class="meta">5 of 6 online</span></div>
+          <table><tbody id="fleetmini"></tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <!-- LOCAL AI -->
+    <section class="view" id="ai">
+      <div class="grid">
+        <div class="panel c8">
+          <div class="ph"><h3>Throughput</h3><span class="meta">last 10 min · decode solid, prefill ÷10 dashed</span></div>
+          <div style="display:flex;gap:32px;align-items:baseline;margin-bottom:8px">
+            <div><span class="big">81.4</span><span class="u">tok/s decode</span></div>
+            <div><span class="mono" style="font-size:20px">1,412</span><span class="u">tok/s prefill</span></div>
+            <div><span class="mono" style="font-size:20px">210</span><span class="u">ms TTFT</span></div>
+            <div><span class="mono" style="font-size:20px">0.42</span><span class="u">tok/J</span></div>
+          </div>
+          <svg class="chart" viewBox="0 0 600 160" preserveAspectRatio="none" id="tchart"></svg>
+          <div class="hint"><b>Holding it back:</b> <span class="dim">context is 88 % full (28.2k / 32k). Decode slows ~9 % past 24k on this model.</span></div>
+        </div>
+        <div class="panel c4">
+          <div class="ph"><h3>Engines</h3></div>
+          <table><tbody>
+            <tr><td><span class="st">ok</span></td><td>Ollama</td><td class="meta r">:11434</td></tr>
+            <tr><td><span class="st">ok</span></td><td>llama.cpp</td><td class="meta r">:8080</td></tr>
+            <tr><td><span class="st unk">off</span></td><td class="dim">LM Studio</td><td class="meta r">—</td></tr>
+            <tr><td><span class="st unk">off</span></td><td class="dim">MLX server</td><td class="meta r">—</td></tr>
+            <tr><td><span class="st unk">n/a</span></td><td class="dim3">vLLM</td><td class="meta r">not installed</td></tr>
+          </tbody></table>
+          <div style="display:flex;gap:8px;margin-top:16px"><button class="primary">Run speed test</button><button>Restart</button></div>
+          <div class="meta" style="margin-top:8px">Fixed prompt · 300 tokens · thinking off</div>
+        </div>
+        <div class="panel c12">
+          <div class="ph"><h3>Models</h3><span class="meta">2 resident · 19.8 GB</span></div>
+          <table><thead><tr><th>Model</th><th>Engine</th><th>Quant</th><th class="r">Size</th><th class="r">Context</th><th class="r">Best decode</th><th class="r">Last used</th><th></th></tr></thead>
+          <tbody>
+            <tr class="sel"><td>qwen3-coder:30b</td><td>Ollama</td><td class="mono">Q4_K_M</td><td class="num">17.3 GB</td><td class="num">28.2k / 32k</td><td class="num">84.1</td><td class="num">now</td><td class="r"><button class="quiet act">Unload</button></td></tr>
+            <tr><td>nomic-embed-text</td><td>Ollama</td><td class="mono">F16</td><td class="num">0.3 GB</td><td class="num">—</td><td class="num">—</td><td class="num">4 min</td><td class="r"><button class="quiet act">Unload</button></td></tr>
+            <tr><td class="dim">gemma-3-27b-it</td><td class="dim">llama.cpp</td><td class="mono dim">Q5_K_S</td><td class="num dim">19.1 GB</td><td class="num dim">—</td><td class="num dim">31.7</td><td class="num dim">yesterday</td><td class="r"><button class="quiet act">Load</button></td></tr>
+            <tr><td class="dim">deepseek-r2-distill:14b</td><td class="dim">Ollama</td><td class="mono dim">Q8_0</td><td class="num dim">15.7 GB</td><td class="num dim">—</td><td class="num dim">46.2</td><td class="num dim">Dec 21</td><td class="r"><button class="quiet act">Load</button></td></tr>
+          </tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <!-- USAGE -->
+    <section class="view" id="usage">
+      <div class="grid">
+        <div class="panel c8">
+          <div class="ph"><h3>Tokens this week</h3><span class="meta">from local logs · nothing uploaded</span></div>
+          <div style="display:flex;gap:32px;align-items:baseline;margin-bottom:12px">
+            <div><span class="big">14.2</span><span class="u">M tokens</span></div>
+            <div><span class="mono" style="font-size:20px">$38.70</span><span class="u">est. API cost</span></div>
+            <div><span class="mono" style="font-size:20px">41 %</span><span class="u">served locally</span></div>
+          </div>
+          <svg class="chart" viewBox="0 0 600 160" preserveAspectRatio="none" id="uchart"></svg>
+        </div>
+        <div class="panel c4">
+          <div class="ph"><h3>Quota windows</h3></div>
+          <dl class="kv">
+            <dt>Claude Code · 5 h</dt><dd>62 % <span class="meta">resets 1 h 48 min</span></dd>
+            <dt>Claude Code · week</dt><dd>38 %</dd>
+            <dt>Codex · 5 h</dt><dd>14 %</dd>
+            <dt>Cursor · month</dt><dd>211 / 500</dd>
+          </dl>
+          <div class="bar" style="margin-top:16px"><i style="width:62%"></i></div>
+        </div>
+        <div class="panel c12">
+          <div class="ph"><h3>By project</h3><button class="quiet">Export CSV</button></div>
+          <table><thead><tr><th>Project</th><th>Agents</th><th class="r">Sessions</th><th class="r">Input</th><th class="r">Output</th><th class="r">Cache hit</th><th class="r">Est. cost</th></tr></thead>
+          <tbody>
+            <tr><td>argus-tool</td><td>Claude Code, Codex</td><td class="num">23</td><td class="num">7.9M</td><td class="num">412k</td><td class="num">71 %</td><td class="num">$21.40</td></tr>
+            <tr><td>thesis-ml</td><td>Claude Code</td><td class="num">9</td><td class="num">3.1M</td><td class="num">188k</td><td class="num">64 %</td><td class="num">$9.85</td></tr>
+            <tr><td>dotfiles</td><td>Codex</td><td class="num">4</td><td class="num">0.6M</td><td class="num">31k</td><td class="num">58 %</td><td class="num">$1.92</td></tr>
+            <tr><td>local / ollama</td><td>Continue, aider</td><td class="num">17</td><td class="num">2.3M</td><td class="num">0.3M</td><td class="num">—</td><td class="num dim3">$0 (local)</td></tr>
+          </tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <!-- PORTS -->
+    <section class="view" id="ports">
+      <div class="panel">
+        <div class="ph"><h3>Ports</h3><span class="meta">user-owned only · system processes hidden</span></div>
+        <table><thead><tr><th>Port</th><th>Proto</th><th>Process</th><th class="r">PID</th><th>Project</th><th>Branch</th><th class="r">Mem</th><th class="r">Uptime</th><th></th></tr></thead>
+        <tbody>
+          <tr><td class="mono">:3000</td><td class="meta">tcp</td><td>node</td><td class="num">48211</td><td>argus-site</td><td class="mono">main</td><td class="num">312 MB</td><td class="num">2 h</td><td class="r"><button class="danger act">Stop</button></td></tr>
+          <tr><td class="mono">:3001</td><td class="meta">tcp</td><td>node</td><td class="num">51907</td><td>argus-site</td><td class="mono">main</td><td class="num">298 MB</td><td class="num">41 min</td><td class="r"><span class="st warn">duplicate dev server</span></td></tr>
+          <tr><td class="mono">:5173</td><td class="meta">tcp</td><td>vite</td><td class="num">52044</td><td>argus-mockup</td><td class="mono">ui-v2</td><td class="num">144 MB</td><td class="num">14 min</td><td class="r"><button class="danger act">Stop</button></td></tr>
+          <tr><td class="mono">:8000</td><td class="meta">tcp</td><td>uvicorn</td><td class="num">3390</td><td>thesis-ml</td><td class="mono">exp/lora</td><td class="num">1.1 GB</td><td class="num">6 h</td><td class="r"><button class="danger act">Stop</button></td></tr>
+          <tr><td class="mono">:8080</td><td class="meta">tcp</td><td>llama-server</td><td class="num">912</td><td class="dim3">—</td><td class="dim3">—</td><td class="num">19.4 GB</td><td class="num">1 d</td><td class="r"><button class="danger act">Stop</button></td></tr>
+          <tr><td class="mono">:11434</td><td class="meta">tcp</td><td>ollama</td><td class="num">604</td><td class="dim3">—</td><td class="dim3">—</td><td class="num">412 MB</td><td class="num">12 d</td><td class="r"><button class="danger act">Stop</button></td></tr>
+          <tr><td class="mono">:5353</td><td class="meta">udp</td><td>argus</td><td class="num">433</td><td class="dim3">host mode mDNS</td><td class="dim3">—</td><td class="num">38 MB</td><td class="num">12 d</td><td></td></tr>
+        </tbody></table>
+        <div class="att" style="margin-top:12px;border:0"><span class="t dim">Stop node (pid 51907) and its 3 children?</span><button class="danger" style="border:1px solid var(--bad)">Stop tree</button><button class="quiet">Cancel</button></div>
+      </div>
+    </section>
+
+    <!-- CONTAINERS -->
+    <section class="view" id="containers">
+      <div class="grid">
+        <div class="panel c12">
+          <div class="ph"><h3>Containers</h3><span class="meta">OrbStack 1.9 · 5 running</span></div>
+          <table><thead><tr><th></th><th>Name</th><th>Image</th><th>Ports</th><th class="r">CPU</th><th class="r">Mem</th><th class="r">Up</th><th></th></tr></thead>
+          <tbody>
+            <tr><td><span class="st">up</span></td><td>db-1</td><td class="mono">postgres:17</td><td class="mono">5432</td><td class="num">0.4 %</td><td class="num">184 MB</td><td class="num">3 d</td><td class="r"><button class="quiet act">Logs</button><button class="danger act">Stop</button></td></tr>
+            <tr><td><span class="st">up</span></td><td>redis-1</td><td class="mono">redis:8-alpine</td><td class="mono">6379</td><td class="num">0.1 %</td><td class="num">12 MB</td><td class="num">3 d</td><td class="r"><button class="quiet act">Logs</button><button class="danger act">Stop</button></td></tr>
+            <tr class="sel"><td><span class="st bad">exit 137</span></td><td>worker-1</td><td class="mono">argus/worker:dev</td><td class="dim3">—</td><td class="num">—</td><td class="num">—</td><td class="num">4 min ago</td><td class="r"><button class="quiet">Logs</button><button>Restart</button></td></tr>
+            <tr><td><span class="st">up</span></td><td>open-webui</td><td class="mono">open-webui:main</td><td class="mono">3080</td><td class="num">1.2 %</td><td class="num">611 MB</td><td class="num">12 d</td><td class="r"><button class="quiet act">Logs</button><button class="danger act">Stop</button></td></tr>
+            <tr><td><span class="st">up</span></td><td>searxng</td><td class="mono">searxng:latest</td><td class="mono">8888</td><td class="num">0.0 %</td><td class="num">96 MB</td><td class="num">12 d</td><td class="r"><button class="quiet act">Logs</button><button class="danger act">Stop</button></td></tr>
+          </tbody></table>
+        </div>
+        <div class="panel c7">
+          <div class="ph"><h3>worker-1 logs</h3><span class="meta">OOMKilled · limit 512 MB</span></div>
+          <div class="log">22:41:07 info  queue=embeddings batch=64<br>22:41:09 info  loaded 18,204 chunks<br>22:41:12 warn  rss 488 MB (limit 512 MB)<br>22:41:13 error allocation failed: 64 MiB<br>22:41:13 —     container killed (137)</div>
+        </div>
+        <div class="panel c5">
+          <div class="ph"><h3>Virtual machines</h3></div>
+          <table><tbody>
+            <tr><td><span class="st">on</span></td><td>ubuntu-24 <span class="meta">UTM</span></td><td class="num">4 vCPU · 8 GB</td></tr>
+            <tr><td><span class="st">on</span></td><td>colima <span class="meta">Lima</span></td><td class="num">2 vCPU · 4 GB</td></tr>
+            <tr><td><span class="st unk">off</span></td><td class="dim">win11-arm <span class="meta">Parallels</span></td><td class="num dim3">suspended</td></tr>
+            <tr><td><span class="st">on</span></td><td>pve / k3s-node <span class="meta">Proxmox</span></td><td class="num">31 %</td></tr>
+          </tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <!-- STORAGE -->
+    <section class="view" id="storage">
+      <div class="grid">
+        <div class="panel c6">
+          <div class="ph"><h3>Volumes</h3></div>
+          <dl class="kv"><dt>Macintosh HD</dt><dd>612 / 994 GB</dd></dl><div class="bar"><i style="width:62%"></i></div>
+          <dl class="kv" style="margin-top:12px"><dt>Data <span class="st warn">full in ~9 days</span></dt><dd>1.71 / 2.00 TB</dd></dl><div class="bar w"><i style="width:86%"></i></div>
+          <dl class="kv" style="margin-top:16px"><dt>SSD wear</dt><dd>3 % used</dd><dt>Written, lifetime</dt><dd>48.2 TB</dd><dt>Battery cycles</dt><dd>212</dd></dl>
+        </div>
+        <div class="panel c6">
+          <div class="ph"><h3>Reclaimable</h3><span class="meta">114 GB</span></div>
+          <table><tbody>
+            <tr><td>Docker images (dangling)</td><td class="num">41.2 GB</td><td class="r"><button class="quiet">Review</button></td></tr>
+            <tr><td>Xcode DerivedData</td><td class="num">28.9 GB</td><td class="r"><button class="quiet">Review</button></td></tr>
+            <tr><td>node_modules not used in 90 d <span class="meta">37 folders</span></td><td class="num">22.4 GB</td><td class="r"><button class="quiet">Review</button></td></tr>
+            <tr><td>iOS simulators (unavailable)</td><td class="num">14.0 GB</td><td class="r"><button class="quiet">Review</button></td></tr>
+            <tr><td>Gradle caches</td><td class="num">7.6 GB</td><td class="r"><button class="quiet">Review</button></td></tr>
+          </tbody></table>
+          <div class="meta" style="margin-top:8px">Cleaning moves items to the Trash.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- WORKSTATION -->
+    <section class="view" id="workstation">
+      <div class="grid">
+        <div class="panel c7">
+          <div class="ph"><h3>Toolchains</h3><span class="meta">compared with paired machines</span></div>
+          <table><thead><tr><th>Tool</th><th>studio</th><th>air</th><th>linux-box</th></tr></thead>
+          <tbody>
+            <tr><td>node</td><td class="mono">22.12.0</td><td class="mono">22.12.0</td><td class="mono" style="color:var(--warn)">20.18.1</td></tr>
+            <tr><td>python</td><td class="mono">3.13.1</td><td class="mono">3.13.1</td><td class="mono">3.13.1</td></tr>
+            <tr><td>Xcode</td><td class="mono">27.3</td><td class="mono" style="color:var(--warn)">27.1</td><td class="dim3">—</td></tr>
+            <tr><td>swift</td><td class="mono">6.3</td><td class="mono">6.3</td><td class="dim3">—</td></tr>
+            <tr><td>docker</td><td class="mono">28.4</td><td class="dim3">—</td><td class="mono">28.4</td></tr>
+          </tbody></table>
+          <div class="meta" style="margin-top:8px">brew: 14 outdated · npm -g: 3 outdated</div>
+        </div>
+        <div class="panel c5">
+          <div class="ph"><h3>Repos with local work</h3></div>
+          <table><tbody>
+            <tr><td>argus-tool</td><td class="mono">ui-v2</td><td class="num">3 ahead · 5 changed</td></tr>
+            <tr><td>thesis-ml</td><td class="mono">exp/lora</td><td class="num">1 ahead</td></tr>
+            <tr><td>dotfiles</td><td class="mono">main</td><td class="num">2 changed</td></tr>
+          </tbody></table>
+        </div>
+        <div class="panel c6">
+          <div class="ph"><h3>Expiring</h3></div>
+          <table><tbody>
+            <tr><td><span class="st warn">5 days</span></td><td>iOS dev provisioning profile</td></tr>
+            <tr><td><span class="st">41 days</span></td><td>mkcert local CA · *.argus.test</td></tr>
+            <tr><td><span class="st">212 days</span></td><td>Developer ID Application</td></tr>
+          </tbody></table>
+        </div>
+        <div class="panel c6">
+          <div class="ph"><h3>Builds today</h3><span class="meta">via opt-in shell hook</span></div>
+          <table><tbody>
+            <tr><td>xcodebuild ArgusApp</td><td class="num">14 × · p50 38 s</td><td class="meta r">throttled 2×</td></tr>
+            <tr><td>swift test</td><td class="num">22 × · p50 11 s</td><td></td></tr>
+            <tr><td>gradle assembleDebug</td><td class="num">3 × · p50 1 min 52 s</td><td></td></tr>
+          </tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <!-- DEVICES -->
+    <section class="view" id="devices">
+      <div class="panel">
+        <div class="ph"><h3>Tailnet · jerin.ts.net</h3><span class="meta">6 peers · 2 without Argus</span></div>
+        <table><thead><tr><th></th><th>Device</th><th>OS</th><th>Address</th><th>Path</th><th class="r">Latency</th><th class="r">Key expires</th><th>Argus</th><th></th></tr></thead>
+        <tbody id="tailnet"></tbody></table>
+      </div>
+    </section>
+
+    <!-- WEEKLY -->
+    <section class="view" id="weekly">
+      <div class="grid">
+        <div class="panel c8">
+          <div class="ph"><h3>Week of Dec 21</h3><span class="meta">opt-in · delivered Monday 09:00 · one notification</span></div>
+          <dl class="kv" style="max-width:520px">
+            <dt>Build time</dt><dd>6 h 12 min <span class="meta">−14 % vs last week</span></dd>
+            <dt>Tokens used</dt><dd>14.2M <span class="meta">41 % local</span></dd>
+            <dt>Hottest machine</dt><dd>studio · 91 °C peak Tue 15:02</dd>
+            <dt>Biggest growth</dt><dd>Docker images +18 GB</dd>
+            <dt>Best decode</dt><dd>qwen3-coder:30b · 84.1 tok/s</dd>
+          </dl>
+          <div style="display:flex;gap:8px;margin-top:16px"><button>Export Markdown</button><button class="quiet">Spec card</button></div>
+        </div>
+        <div class="panel c4">
+          <div class="ph"><h3>Benchmark history</h3></div>
+          <svg class="chart" viewBox="0 0 300 160" preserveAspectRatio="none" id="bchart"></svg>
+          <div class="meta">Decode +12 % after ollama 0.9 (Dec 18)</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ALERTS -->
+    <section class="view" id="alerts">
+      <div class="grid">
+        <div class="panel c8">
+          <div class="ph"><h3>Alert rules</h3><span class="meta">batched · quiet hours 22:00–08:00</span></div>
+          <table><thead><tr><th>Rule</th><th>Why it exists</th><th>Delivery</th><th></th></tr></thead>
+          <tbody>
+            <tr><td>Disk forecast &lt; 14 days</td><td class="dim">Builds fail when disks fill</td><td>Digest</td><td class="r"><button class="quiet">Edit</button></td></tr>
+            <tr><td>Backup older than 2 days</td><td class="dim">You lose work otherwise</td><td>Notify once</td><td class="r"><button class="quiet">Edit</button></td></tr>
+            <tr><td>Device offline &gt; 10 min</td><td class="dim">Home server down</td><td>Notify</td><td class="r"><button class="quiet">Edit</button></td></tr>
+            <tr><td>Cert / profile expiry &lt; 7 days</td><td class="dim">Signing breaks</td><td>Digest</td><td class="r"><button class="quiet">Edit</button></td></tr>
+            <tr><td class="dim">Thermal throttling</td><td class="dim3">Off by default</td><td class="dim3">Off</td><td class="r"><button class="quiet">Edit</button></td></tr>
+          </tbody></table>
+        </div>
+        <div class="panel c4">
+          <div class="ph"><h3>This week</h3></div>
+          <dl class="kv"><dt>Notifications sent</dt><dd>1</dd><dt>Batched into digest</dt><dd>4</dd><dt>Snoozed</dt><dd>0</dd></dl>
+          <p class="meta" style="margin-top:12px">Argus never sends streaks, badges or reminders to open the app.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="section-t">Menu-bar popover · 360 × 560  ·  Command palette</div>
+<div class="row">
+  <div class="popover">
+    <div class="pop-h"><div><b>studio</b> <span class="meta">Mac Studio M4 Max</span></div><span class="st">healthy</span></div>
+    <div class="pop-g">
+      <div><div class="l">CPU</div><div class="v">34<span class="u">%</span></div></div>
+      <div><div class="l">Memory</div><div class="v">41.2<span class="u">GB</span></div></div>
+      <div><div class="l">GPU</div><div class="v">71<span class="u">%</span></div></div>
+      <div><div class="l">Net ↓</div><div class="v">4.1<span class="u">MB/s</span></div></div>
+      <div><div class="l">Temp</div><div class="v">64<span class="u">°C</span></div></div>
+      <div><div class="l">Decode</div><div class="v">81.4<span class="u">tok/s</span></div></div>
+    </div>
+    <div class="pop-s"><h4>Needs attention</h4>
+      <div class="pr"><span class="st warn">warn</span><span class="t">Data volume full in ~9 days</span></div>
+      <div class="pr"><span class="st warn">aging</span><span class="t">Backup is 3 days old</span></div>
+    </div>
+    <div class="pop-s"><h4>Listening</h4>
+      <div class="pr"><span class="mono" style="width:56px">:3000</span><span class="t">node · argus-site</span><button class="danger">Stop</button></div>
+      <div class="pr"><span class="mono" style="width:56px">:5173</span><span class="t">vite · argus-mockup</span><button class="danger">Stop</button></div>
+      <div class="pr"><span class="mono" style="width:56px">:8000</span><span class="t">uvicorn · thesis-ml</span><button class="danger">Stop</button></div>
+    </div>
+    <div class="pop-s" style="border:0"><h4>Fleet</h4>
+      <div class="pr"><span class="st">air</span><span class="t meta">Tailscale · direct · 4 ms</span></div>
+      <div class="pr"><span class="st bad">pi-attic</span><span class="t meta">offline 22 min</span></div>
+    </div>
+    <div class="pop-f"><button class="quiet">Open dashboard</button><button class="quiet">Settings</button></div>
+  </div>
+
+  <div class="palette">
+    <input value="stop 30" aria-label="Command">
+    <div class="g"><b>Ports</b>
+      <div class="it on"><span>Stop <span class="mono">:3000</span> node · argus-site</span><span class="kbd">↵</span></div>
+      <div class="it"><span>Stop <span class="mono">:3001</span> node · argus-site</span></div>
+    </div>
+    <div class="g"><b>Devices</b>
+      <div class="it"><span>Copy SSH · linux-box</span><span class="kbd">⌘C</span></div>
+      <div class="it"><span>Wake · pc-gaming</span></div>
+    </div>
+    <div class="g"><b>Go to</b>
+      <div class="it"><span>Local AI</span><span class="kbd">⌘6</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="section-t">Mobile companion · iOS / Android share content tokens, keep native chrome</div>
+<div class="row">
+  <div class="phone">
+    <div class="sb"><span>9:41</span><span class="meta">5G</span></div>
+    <div class="ttl">Fleet</div>
+    <div class="phead">5 of 6 online</div>
+    <div class="list" id="mfleet"></div>
+    <div class="tabs" id="tb1"></div>
+  </div>
+  <div class="phone">
+    <div class="sb"><span>9:41</span><span class="meta">5G</span></div>
+    <div class="ttl">studio</div>
+    <div class="phead">Mac Studio · LAN · up 12 d</div>
+    <div class="list">
+      <div class="prow"><span class="n"><b>Decode</b><span class="meta">qwen3-coder:30b</span></span><span class="v">81.4<span class="u">tok/s</span></span></div>
+      <div class="prow"><span class="n"><b>TTFT</b></span><span class="v">210<span class="u">ms</span></span></div>
+      <div class="prow"><span class="n"><b>Model memory</b></span><span class="v">19.8<span class="u">/ 32 GB</span></span></div>
+      <div class="prow"><span class="n"><b>Context</b><span class="st warn">88 % full</span></span><span class="v">28.2k</span></div>
+    </div>
+    <div class="phead" style="margin-top:16px">Machine</div>
+    <div class="list">
+      <div class="prow"><span class="n"><b>CPU</b></span><span class="v">34<span class="u">%</span></span></div>
+      <div class="prow"><span class="n"><b>GPU</b></span><span class="v">71<span class="u">%</span></span></div>
+      <div class="prow"><span class="n"><b>Temp</b></span><span class="v">64<span class="u">°C</span></span></div>
+    </div>
+    <div class="tabs" id="tb2"></div>
+  </div>
+  <div class="phone">
+    <div class="sb"><span>9:41</span><span class="meta">5G</span></div>
+    <div class="ttl">Alerts</div>
+    <div class="phead">2 open · quiet hours from 22:00</div>
+    <div class="list">
+      <div class="prow"><span class="n"><b>pi-attic offline</b><span class="meta">22 min · last seen via DERP fra</span></span><span class="st bad"></span></div>
+      <div class="prow"><span class="n"><b>Data full in ~9 days</b><span class="meta">studio · +18 GB/wk</span></span><span class="st warn"></span></div>
+      <div class="prow"><span class="n"><b>Profile expires in 5 days</b><span class="meta">in Monday digest</span></span><span class="st unk"></span></div>
+    </div>
+    <div class="phead" style="margin-top:16px">Monday digest</div>
+    <div class="list"><div class="prow"><span class="n"><b>Week of Dec 21</b><span class="meta">6 h builds · 14.2M tokens</span></span><span class="meta">›</span></div></div>
+    <div class="tabs" id="tb3"></div>
+  </div>
+</div>
+
+<div class="section-t">Tokens</div>
+<div class="tokens" id="tokens"></div>
+<p class="meta" style="margin-top:32px">Argus · docs/design/mockup.html · reference only, not production code.</p>
+</div>
+
+<script>
+const $=s=>document.querySelector(s);
+// theme
+$('#theme').onclick=e=>{const d=document.documentElement;const dark=d.dataset.theme==='light';d.dataset.theme=dark?'dark':'light';e.target.textContent=dark?'Light':'Dark';drawTokens()};
+// nav
+document.querySelectorAll('.nav').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.nav').forEach(x=>x.classList.toggle('on',x===b));
+  document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id===b.dataset.v));
+  $('#vt').textContent=b.textContent.replace(/\d+$/,'').trim();
+});
+// deterministic noise
+let seed=7;const rnd=()=>(seed=(seed*9301+49297)%233280)/233280;
+const series=(n,base,amp)=>{let v=base,a=[];for(let i=0;i<n;i++){v+= (rnd()-.5)*amp; v=Math.max(base-amp*2,Math.min(base+amp*2,v));a.push(v)}return a};
+const path=(a,w,h,min,max)=>a.map((v,i)=>(i?'L':'M')+(i/(a.length-1)*w).toFixed(1)+' '+(h-(v-min)/(max-min)*h).toFixed(1)).join(' ');
+// metrics
+const M=[['CPU','34','%',34,8],['Memory','41.2','/ 64 GB',41,2],['GPU','71','%',70,10],['Net ↓ ↑','4.1','/ 0.3 MB/s',4,2],['Temp','64','°C',64,3],['Decode','81.4','tok/s',80,6]];
+$('#metrics').innerHTML=M.map(([l,v,u,b,a])=>{const s=series(40,b,a);return `<div class="metric"><div class="l">${l}</div><div class="v">${v}<span class="u">${u}</span></div><svg viewBox="0 0 100 24" preserveAspectRatio="none"><path class="spark" d="${path(s,100,22,Math.min(...s)-1,Math.max(...s)+1)}"/></svg></div>`}).join('');
+// charts
+function chart(id,w,a,b,max,ticks){const h=140,el=$(id);let g='';ticks.forEach(t=>{const y=h-(t/max)*h+4;g+=`<line class="ax" x1="0" x2="${w}" y1="${y}" y2="${y}"/><text x="2" y="${y-3}">${t}</text>`});
+ el.innerHTML=g+`<path class="s2" transform="translate(0,4)" d="${path(b,w,h,0,max)}"/><path class="s1" transform="translate(0,4)" d="${path(a,w,h,0,max)}"/>`}
+chart('#tchart',600,series(80,80,5),series(80,140,25).map(v=>v),160,[0,80,160]);
+chart('#uchart',600,[1.2,2.4,1.9,3.1,2.6,1.7,1.3],[0.4,1.1,0.9,1.4,1.0,0.6,0.5],4,[0,2,4]);
+chart('#bchart',300,[66,67,68,69,68,76,77,78,77],[30,31,31,30,31,31,32,31,31],100,[0,50,100]);
+// fleet
+const F=[['ok','studio','macOS 26','100.71.4.12','LAN','1 ms','164 d','yes'],['ok','air','macOS 26','100.88.20.3','direct','4 ms','164 d','yes'],['ok','linux-box','Arch','100.64.9.40','direct','6 ms','31 d','yes'],['ok','pc-gaming','Windows 11','100.92.1.7','DERP fra','38 ms','12 d','yes'],['ok','iphone','iOS 26','100.99.3.2','direct','22 ms','—','viewer'],['bad','pi-attic','Debian 13','100.70.2.9','—','—','2 d','no']];
+$('#tailnet').innerHTML=F.map(f=>`<tr${f[0]=='bad'?'':''}><td><span class="st ${f[0]}">${f[0]=='bad'?'offline':'online'}</span></td><td>${f[1]}</td><td class="dim">${f[2]}</td><td class="mono">${f[3]}</td><td><span class="tag">${f[4]}</span></td><td class="num">${f[5]}</td><td class="num"${f[6]=='2 d'?' style="color:var(--warn)"':''}>${f[6]}</td><td class="dim">${f[7]}</td><td class="r"><button class="quiet act">Copy SSH</button>${f[0]=='bad'?'<button class="quiet">Wake</button>':''}</td></tr>`).join('');
+$('#fleetmini').innerHTML=F.slice(0,5).concat([F[5]]).map(f=>`<tr><td><span class="st ${f[0]}"></span></td><td>${f[1]}</td><td><span class="tag">${f[4]}</span></td><td class="num">${f[0]=='bad'?'<span class="dim3">22 min</span>':f[5]}</td></tr>`).join('');
+const MV={studio:'81.4 tok/s',air:'12 %',['linux-box']:'48 %',['pc-gaming']:'3 %',iphone:'—',['pi-attic']:'off'};
+$('#mfleet').innerHTML=F.map(f=>`<div class="prow"><span class="st ${f[0]}"></span><span class="n"><b>${f[1]}</b><span class="meta">${f[2]} · ${f[4]}</span></span><span class="v">${MV[f[1]]}</span></div>`).join('');
+const T=['Fleet','AI','Alerts','Settings'],I=['i-net','i-spark','i-bell','i-gear'];
+[['#tb1',0],['#tb2',1],['#tb3',2]].forEach(([id,on])=>$(id).innerHTML=T.map((t,i)=>`<span class="${i===on?'on':''}"><svg viewBox="0 0 16 16"><use href="#${I[i]}"/></svg>${t}</span>`).join(''));
+// tokens
+function drawTokens(){const cs=getComputedStyle(document.documentElement);$('#tokens').innerHTML=[['surface.base','--base'],['surface.raised','--raised'],['surface.sunken','--sunken'],['line.hairline','--line'],['ink.primary','--ink'],['ink.secondary','--ink2'],['ink.tertiary','--ink3'],['signal.accent','--accent'],['signal.ok','--ok'],['signal.warn','--warn'],['signal.bad','--bad']].map(([n,v])=>`<div class="tok"><i style="background:var(${v})"></i><div><div>${n}</div><div class="meta">${cs.getPropertyValue(v).trim()}</div></div></div>`).join('')}
+drawTokens();
+</script>
+</body>
+</html>
