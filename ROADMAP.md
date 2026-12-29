@@ -202,11 +202,13 @@ developers already have, then getting out of the way.
 - **Exit:** works with Docker Desktop, OrbStack and Podman; tailnet of 40 peers renders in < 100 ms.
 
 #### Milestone 11: Workstation Health & Storage
+- **Status:** Complete on **macOS** (`WorkstationHealthModule`, `StorageModule`, `WorkstationView`, `StorageView`, inline Move-to-Trash confirm, Ports `gitBranch` + `Conflict` tag + `terminateProcessTree`, Light/Dark screenshots) and **Linux** (`modules/workstation.py`, `modules/storage.py` with freedesktop.org XDG Trash, 190/190 unit tests across repo). Windows UI panels pending native host.
 - Toolchain drift across paired machines, repos with unpushed/uncommitted work, dev cert & provisioning-profile expiry, backup age, build timings (opt-in shell hook), reclaimable caches with clean-to-Trash.
 - Port view gains project + git branch, port-conflict warning, kill process tree.
 - **Exit:** no new privileges required on macOS; idle overhead stays within Phase 2 budget (+≤0.3 % CPU).
 
 #### Milestone 12: Calm Retention
+- **Status:** Complete on **macOS** (`DigestModule`, `NotificationBudgetGate`, `WeeklyDigestView`, opt-in weekly digest default-off, quiet hours wrap-around, snooze/mute, forecast alerts in Overview `Needs attention`, Machine Spec Card Markdown export, changelog events feed, Light/Dark screenshots) and **Linux** (`modules/digest.py`, ≤ 1 non-critical notification/week budget test green on both Swift and Python).
 Features that bring users back because they help, with explicit anti-patterns banned:
 
 | Do | Never |

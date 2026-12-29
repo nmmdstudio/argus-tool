@@ -110,8 +110,29 @@ final class AppRuntime {
     var containerLogsTarget: ContainerSummary?
     var containerLogsText: String = ""
 
+    // Workstation, Storage & Calm Retention (Milestones 11–12)
+    var workstationSnapshot: WorkstationSnapshot?
+    var storageSnapshot: StorageSnapshot?
+    var digestReport: WeeklyDigestReport?
+    var forecastAlerts: [ForecastAlert] = []
+    var machineSpecCard: MachineSpecCard?
+    var workstationEvents: [WorkstationEvent] = []
+    var quietHoursPolicy: QuietHoursPolicy = QuietHoursPolicy()
+    var inlineConfirmCleanCacheID: String?
+
     // User actions & alerts
     var lastActionMessage: String?
+
+    /// Forecast alerts that are neither disabled, muted, nor currently snoozed.
+    var activeForecastAlerts: [ForecastAlert] {
+        guard quietHoursPolicy.forecastAlertsEnabled else { return [] }
+        let now = Date()
+        return forecastAlerts.filter { alert in
+            if quietHoursPolicy.mutedKinds.contains(alert.kind.rawValue) { return false }
+            if let until = quietHoursPolicy.snoozedUntilByID[alert.id], now < until { return false }
+            return true
+        }
+    }
 
     /// MetricsStore `app_config` key for the density setting.
     static let uiDensityConfigKey = "ui_density"
@@ -129,10 +150,14 @@ final class AppRuntime {
     /// Up to the three things that need the user now (popover + Overview).
     var needsAttentionItems: [String] {
         var items: [String] = recentAlerts.prefix(3).map { "\($0.title): \($0.message)" }
-        if let hostError {
+        for forecast in activeForecastAlerts {
+            if items.count >= 3 { break }
+            items.append("\(forecast.message) (\(forecast.target))")
+        }
+        if let hostError, items.count < 3 {
             items.append("Host Mode: \(hostError)")
         }
-        if !outdatedPackages.isEmpty {
+        if !outdatedPackages.isEmpty, items.count < 3 {
             items.append("\(outdatedPackages.count) outdated Homebrew packages")
         }
         return items
@@ -151,6 +176,8 @@ final class AppRuntime {
     private let containersModule = ContainersModule()
     private let vmsModule = VMsModule()
     private let tailnetModule = TailnetModule()
+    private let workstationModule = WorkstationHealthModule()
+    private let storageModule = StorageModule()
     private let tailscaleRunner = ProcessTailscaleCLIRunner()
     private let moduleRegistry = ModuleRegistry()
     private let metricsStore: MetricsStore
@@ -166,6 +193,9 @@ final class AppRuntime {
     private var containersTask: Task<Void, Never>?
     private var vmsTask: Task<Void, Never>?
     private var tailnetTask: Task<Void, Never>?
+    private var workstationTask: Task<Void, Never>?
+    private var storageTask: Task<Void, Never>?
+    private var digestTask: Task<Void, Never>?
     private var hasStarted = false
     private let maxHistoryCount = 300 // 5 minutes at 1s cadence
 
@@ -205,6 +235,9 @@ final class AppRuntime {
             await moduleRegistry.register(containersModule)
             await moduleRegistry.register(vmsModule)
             await moduleRegistry.register(tailnetModule)
+            await moduleRegistry.register(workstationModule)
+            await moduleRegistry.register(storageModule)
+            await moduleRegistry.register(makeDigestModule())
             await loadInitialConfigAndPing()
             await refreshStoreStats()
         }
@@ -246,6 +279,30 @@ final class AppRuntime {
             while !Task.isCancelled {
                 await self.refreshTailnet()
                 try? await Task.sleep(for: .seconds(15))
+            }
+        }
+
+        workstationTask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                await self.refreshWorkstation()
+                try? await Task.sleep(for: .seconds(300))
+            }
+        }
+
+        storageTask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                await self.refreshStorage()
+                try? await Task.sleep(for: .seconds(1800))
+            }
+        }
+
+        digestTask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                await self.refreshDigest()
+                try? await Task.sleep(for: .seconds(3600))
             }
         }
 
@@ -328,6 +385,9 @@ final class AppRuntime {
         containersTask?.cancel()
         vmsTask?.cancel()
         tailnetTask?.cancel()
+        workstationTask?.cancel()
+        storageTask?.cancel()
+        digestTask?.cancel()
         telemetryTask = nil
         portTask = nil
         flushTask = nil
@@ -337,6 +397,9 @@ final class AppRuntime {
         containersTask = nil
         vmsTask = nil
         tailnetTask = nil
+        workstationTask = nil
+        storageTask = nil
+        digestTask = nil
         Task {
             if hasPersistentStore {
                 _ = try? await metricsStore.flushSnapshots()
@@ -1040,6 +1103,201 @@ final class AppRuntime {
         NSWorkspace.shared.open(url)
     }
 
+    // MARK: - Ports tree termination (Milestone 11)
+
+    func stopPortTree(_ entry: PortEntry, confirmedSystem: Bool = false) {
+        do {
+            try portMonitor.terminateProcessTree(
+                rootPID: entry.pid,
+                processName: entry.processName,
+                allowConfirmedSystem: confirmedSystem
+            )
+            inlineConfirmStopPID = nil
+            lastActionMessage = "Stopped process tree for \(entry.processName) (:\(entry.port))"
+            Task {
+                try? await Task.sleep(for: .milliseconds(300))
+                let updated = await Task.detached(priority: .utility) { [monitor = portMonitor] in
+                    monitor.listeningPorts()
+                }.value
+                self.ports = updated
+            }
+        } catch let error as PortMonitor.TerminationError {
+            switch error {
+            case .confirmationRequired:
+                inlineConfirmStopPID = entry.pid
+            case let .blocked(reason):
+                lastActionMessage = "Blocked: \(reason)"
+            case let .signalFailed(code):
+                lastActionMessage = "Failed to stop tree for \(entry.processName) (errno \(code))"
+            }
+        } catch {
+            lastActionMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Workstation, Storage & Calm Retention (Milestones 11–12)
+
+    private func makeDigestModule() -> DigestModule {
+        DigestModule { [weak self] in
+            await MainActor.run {
+                DigestModule.DigestInputs(
+                    weeklyDigestOptIn: self?.quietHoursPolicy.weeklyDigestOptIn ?? false,
+                    activeForecastAlerts: self?.activeForecastAlerts.count ?? 0,
+                    eventsCount: self?.workstationEvents.count ?? 0,
+                    buildHours: self?.digestReport?.buildHours ?? 0
+                )
+            }
+        }
+    }
+
+    func refreshWorkstation() async {
+        let snapshot = await workstationModule.sampleWorkstation()
+        workstationSnapshot = snapshot
+        if hasPersistentStore, let modSnap = try? await workstationModule.sample() {
+            try? await metricsStore.record(moduleSnapshot: modSnap)
+        }
+    }
+
+    func refreshStorage() async {
+        let snapshot = await storageModule.sampleStorage()
+        storageSnapshot = snapshot
+        if hasPersistentStore, let modSnap = try? await storageModule.sample() {
+            try? await metricsStore.record(moduleSnapshot: modSnap)
+        }
+    }
+
+    func refreshDigest() async {
+        let now = Date()
+        let diskInputs = (storageSnapshot?.volumes ?? []).compactMap { volume -> DiskForecastInput? in
+            guard let days = volume.freeDaysForecast else { return nil }
+            return DiskForecastInput(volumeName: volume.name, mountPath: volume.mountPath, daysUntilFull: days)
+        }
+        let certInputs = (workstationSnapshot?.certs ?? []).map {
+            CertExpiryInput(name: $0.name, daysRemaining: $0.daysRemaining)
+        }
+        let backupInputs = (workstationSnapshot?.backups ?? []).compactMap { backup -> BackupAgeInput? in
+            guard let age = backup.ageDays else { return nil }
+            let name = backup.provider == .timeMachine ? "Time Machine" : "restic"
+            return BackupAgeInput(providerName: name, ageDays: age)
+        }
+        forecastAlerts = DigestModule.generateForecastAlerts(
+            volumes: diskInputs,
+            certs: certInputs,
+            backups: backupInputs
+        )
+
+        let buildSeconds = (workstationSnapshot?.buildTimings ?? []).reduce(0.0) { $0 + $1.durationSeconds }
+        let totalTokens = usageSummary?.byDay.suffix(7).reduce(0) { $0 + $1.tokens.totalTokens } ?? 0
+        let estCost = usageSummary?.sevenDayCostUSD ?? 0
+        let wear = storageSnapshot?.smart.compactMap(\.wearPercent).max()
+        let health = wear.map { HardwareHealthTrend(ssdWearPercent: $0) }
+        digestReport = DigestModule.buildWeeklyDigest(
+            weekStart: now.addingTimeInterval(-7 * 86_400),
+            weekEnd: now,
+            buildHours: buildSeconds / 3600.0,
+            totalTokens: totalTokens,
+            estimatedCostUSD: estCost,
+            hottestMachine: latestSnapshot?.thermal != nil ? hostName : nil,
+            peakTempC: latestSnapshot?.thermal?.celsius,
+            hardwareHealth: health,
+            eventsCount: workstationEvents.count
+        )
+
+        let info = ProcessInfo.processInfo
+        let memGB = Double(info.physicalMemory) / 1_073_741_824.0
+        let engines = (localAISnapshot?.engines ?? []).filter(\.isReachable).map(\.engine.rawValue)
+        machineSpecCard = MachineSpecCard(
+            hostName: hostName,
+            osVersion: info.operatingSystemVersionString,
+            cpuSummary: "\(info.activeProcessorCount)-core processor",
+            memoryGB: memGB.rounded(),
+            gpuSummary: latestSnapshot?.gpu != nil ? "Integrated GPU" : nil,
+            enginesSummary: engines,
+            generatedAt: now
+        )
+    }
+
+    func revealPath(_ path: String) {
+        let url = URL(fileURLWithPath: path)
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    func cleanCacheToTrash(_ cache: ReclaimableCacheItem) {
+        inlineConfirmCleanCacheID = nil
+        do {
+            let roots = StorageModule.defaultAllowedCacheRoots()
+            let trashedURL = try StorageModule.moveCacheToTrash(at: URL(fileURLWithPath: cache.path), allowedRoots: roots)
+            let event = WorkstationEvent(
+                id: UUID(),
+                timestamp: Date(),
+                moduleID: "storage",
+                kind: "cache-trashed",
+                text: "Moved \(cache.name) (\(TelemetryFormat.gigabytes(cache.sizeBytes))) to Trash"
+            )
+            workstationEvents.insert(event, at: 0)
+            lastActionMessage = "Moved \(cache.name) to Trash (\(trashedURL.lastPathComponent))."
+            Task {
+                if hasPersistentStore {
+                    try? await metricsStore.record(event: event)
+                }
+                await refreshStorage()
+            }
+        } catch {
+            lastActionMessage = "Could not move \(cache.name) to Trash: \(error.localizedDescription)"
+        }
+    }
+
+    func setWeeklyDigestOptIn(_ enabled: Bool) {
+        quietHoursPolicy.weeklyDigestOptIn = enabled
+        lastActionMessage = enabled ? "Weekly digest enabled (Monday summary)." : "Weekly digest disabled."
+    }
+
+    func setForecastAlertsEnabled(_ enabled: Bool) {
+        quietHoursPolicy.forecastAlertsEnabled = enabled
+    }
+
+    func setQuietHoursEnabled(_ enabled: Bool) {
+        quietHoursPolicy.isEnabled = enabled
+    }
+
+    func snoozeForecastAlert(_ alert: ForecastAlert, hours: Double) {
+        quietHoursPolicy.snoozedUntilByID[alert.id] = Date().addingTimeInterval(hours * 3600)
+        lastActionMessage = "Snoozed \(alert.target) forecast for \(Int(hours)) h."
+    }
+
+    func muteForecastKind(_ kind: ForecastAlert.Kind) {
+        quietHoursPolicy.mutedKinds.insert(kind.rawValue)
+        lastActionMessage = "Muted \(kind.rawValue) alerts."
+    }
+
+    func resetMutedForecastKinds() {
+        quietHoursPolicy.mutedKinds.removeAll()
+        lastActionMessage = "Reset muted forecast alert kinds."
+    }
+
+    func exportWeeklyDigestMarkdown() {
+        guard let report = digestReport else { return }
+        let markdown = DigestModule.renderWeeklyDigestMarkdown(report)
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "argus-weekly-digest.md"
+        panel.allowedContentTypes = [.plainText]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try markdown.write(to: url, atomically: true, encoding: .utf8)
+            lastActionMessage = "Exported \(url.lastPathComponent)."
+        } catch {
+            lastActionMessage = "Export failed: \(error.localizedDescription)"
+        }
+    }
+
+    func copyMachineSpecCardMarkdown() {
+        guard let card = machineSpecCard else { return }
+        let markdown = DigestModule.renderMachineSpecCardMarkdown(card)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(markdown, forType: .string)
+        lastActionMessage = "Copied Machine Spec Card Markdown."
+    }
+
     // MARK: - Screenshot seeding (Milestone 8)
 
     /// Populate plausible, uneven demo telemetry so `--render-screenshots`
@@ -1097,9 +1355,10 @@ final class AppRuntime {
         )
 
         ports = [
-            PortEntry(port: 5173, transport: .tcp, pid: 52_044, processName: "vite", project: "argus-mockup"),
-            PortEntry(port: 3000, transport: .tcp, pid: 48_211, processName: "next-server", project: "argus-site"),
-            PortEntry(port: 8000, transport: .tcp, pid: 3_390, processName: "uvicorn", project: "thesis-ml"),
+            PortEntry(port: 5173, transport: .tcp, pid: 52_044, processName: "vite", project: "argus-mockup", gitBranch: "main"),
+            PortEntry(port: 3000, transport: .tcp, pid: 48_211, processName: "next-server", project: "argus-site", gitBranch: "feat/docs"),
+            PortEntry(port: 3000, transport: .tcp, pid: 49_002, processName: "node", project: "argus-api", gitBranch: "main"),
+            PortEntry(port: 8000, transport: .tcp, pid: 3_390, processName: "uvicorn", project: "thesis-ml", gitBranch: "exp/qwen"),
         ]
 
         let qwenModel = LocalAIResidentModel(
@@ -1209,6 +1468,97 @@ final class AppRuntime {
             directCount: 1,
             derpCount: 1
         )
+
+        workstationSnapshot = WorkstationSnapshot(
+            timestamp: now,
+            toolchains: [
+                ToolchainVersion(name: "swift", version: "6.2.1", path: "/usr/bin/swift"),
+                ToolchainVersion(name: "node", version: "22.12.0", path: "/opt/homebrew/bin/node"),
+                ToolchainVersion(name: "python3", version: "3.13.1", path: "/opt/homebrew/bin/python3"),
+                ToolchainVersion(name: "go", version: "1.24.0", path: "/opt/homebrew/bin/go"),
+                ToolchainVersion(name: "rustc", version: "1.85.0", path: "/opt/homebrew/bin/rustc"),
+                ToolchainVersion(name: "git", version: "2.48.1", path: "/opt/homebrew/bin/git"),
+            ],
+            drift: [
+                ToolchainDriftItem(tool: "node", localVersion: "22.12.0", remoteVersion: "20.18.1", remoteHost: "arch-box"),
+            ],
+            repos: [
+                RepoStatusSummary(name: "argus-tool", path: "~/Developer/argus-tool", branch: "main", uncommittedCount: 4, unpushedCount: 2),
+                RepoStatusSummary(name: "thesis-ml", path: "~/Developer/thesis-ml", branch: "exp/qwen", uncommittedCount: 1, unpushedCount: 0),
+                RepoStatusSummary(name: "argus-site", path: "~/Developer/argus-site", branch: "feat/docs", uncommittedCount: 0, unpushedCount: 0),
+            ],
+            certs: [
+                CertExpiryItem(name: "Apple Development (iOS)", kind: .certificate, expiresAt: now.addingTimeInterval(86_400 * 9), daysRemaining: 9),
+                CertExpiryItem(name: "local-dev CA", kind: .mkcertCA, expiresAt: now.addingTimeInterval(86_400 * 240), daysRemaining: 240),
+            ],
+            backups: [
+                BackupStatus(provider: .timeMachine, lastBackupAt: now.addingTimeInterval(-86_400 * 0.4), ageDays: 0.4, detail: "BackupDisk"),
+                BackupStatus(provider: .restic, lastBackupAt: now.addingTimeInterval(-86_400 * 3.1), ageDays: 3.1, detail: "s3:argus-archive"),
+            ],
+            buildTimings: [
+                BuildTimingRecord(project: "argus-tool", command: "swift test", durationSeconds: 18.4, succeeded: true, timestamp: now.addingTimeInterval(-420)),
+                BuildTimingRecord(project: "argus-tool", command: "xcodebuild ArgusApp", durationSeconds: 34.2, succeeded: true, timestamp: now.addingTimeInterval(-1_800)),
+                BuildTimingRecord(project: "thesis-ml", command: "pytest", durationSeconds: 11.7, succeeded: false, timestamp: now.addingTimeInterval(-3_200)),
+            ],
+            status: "warn",
+            summary: "2 dirty repos · 1 expiring cert · 1 toolchain drift"
+        )
+
+        let devCaches = [
+            ReclaimableCacheItem(name: "Xcode DerivedData", path: "~/Library/Developer/Xcode/DerivedData", kind: .derivedData, sizeBytes: 14_817_637_171),
+            ReclaimableCacheItem(name: "CoreSimulator Caches", path: "~/Library/Developer/CoreSimulator/Caches", kind: .xcodeSimulators, sizeBytes: 6_979_321_856),
+            ReclaimableCacheItem(name: "Homebrew Cache", path: "~/Library/Caches/Homebrew", kind: .homebrew, sizeBytes: 3_113_851_289),
+            ReclaimableCacheItem(name: "argus-site/node_modules", path: "~/Developer/argus-site/node_modules", kind: .nodeModules, sizeBytes: 1_288_490_188),
+        ]
+        storageSnapshot = StorageSnapshot(
+            timestamp: now,
+            volumes: [
+                VolumeStatus(name: "Macintosh HD", mountPath: "/", totalBytes: 512_110_190_592, availableBytes: 68_719_476_736, usedBytes: 443_390_713_856, freeDaysForecast: 9.2),
+                VolumeStatus(name: "Archive", mountPath: "/Volumes/Archive", totalBytes: 2_000_398_934_016, availableBytes: 1_120_000_000_000, usedBytes: 880_398_934_016, freeDaysForecast: nil),
+            ],
+            smart: [
+                SmartHealthSummary(deviceName: "/dev/disk0", wearPercent: 4, temperatureC: 37, powerOnHours: 1_420, status: "ok"),
+            ],
+            caches: devCaches,
+            totalReclaimableBytes: devCaches.reduce(0) { $0 + $1.sizeBytes },
+            status: "warn",
+            summary: "2 volumes · 26.2 GB reclaimable · disk full in ~9 days"
+        )
+
+        forecastAlerts = DigestModule.generateForecastAlerts(
+            volumes: [DiskForecastInput(volumeName: "Macintosh HD", mountPath: "/", daysUntilFull: 9.2)],
+            certs: [CertExpiryInput(name: "Apple Development (iOS)", daysRemaining: 9)],
+            backups: [BackupAgeInput(providerName: "restic", ageDays: 3.1)]
+        )
+        digestReport = DigestModule.buildWeeklyDigest(
+            weekStart: now.addingTimeInterval(-7 * 86_400),
+            weekEnd: now,
+            buildHours: 6.4,
+            totalTokens: 1_193_900,
+            estimatedCostUSD: 28.40,
+            hottestMachine: "studio-m4",
+            peakTempC: 84,
+            biggestCacheGrowthName: "Xcode DerivedData",
+            biggestCacheGrowthBytes: 4_831_838_208,
+            benchmarkDeltaNote: "M4 Max decode +12% after Ollama 0.9",
+            hardwareHealth: HardwareHealthTrend(batteryCycleCount: 118, batteryHealthPercent: 96, ssdWearPercent: 4, fanActiveHours7d: 2.3),
+            eventsCount: 4
+        )
+        machineSpecCard = MachineSpecCard(
+            hostName: hostName,
+            osVersion: "macOS 26.0",
+            cpuSummary: "Apple M4, 10-core CPU",
+            memoryGB: 16,
+            gpuSummary: "10-core Apple GPU",
+            enginesSummary: ["Ollama 0.9", "llama.cpp"],
+            generatedAt: now
+        )
+        workstationEvents = [
+            WorkstationEvent(id: UUID(), timestamp: now.addingTimeInterval(-900), moduleID: "localai", kind: "engine-restarted", text: "Ollama restarted with qwen3:14b resident"),
+            WorkstationEvent(id: UUID(), timestamp: now.addingTimeInterval(-5_400), moduleID: "workstation", kind: "cert-expiring", text: "Apple Development (iOS) expires in 9 days"),
+            WorkstationEvent(id: UUID(), timestamp: now.addingTimeInterval(-14_400), moduleID: "storage", kind: "disk-forecast", text: "Macintosh HD forecast dropped below 14 days"),
+            WorkstationEvent(id: UUID(), timestamp: now.addingTimeInterval(-36_000), moduleID: "tailnet", kind: "peer-offline", text: "nas-backup went offline"),
+        ]
     }
 }
 

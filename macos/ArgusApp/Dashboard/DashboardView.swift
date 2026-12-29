@@ -14,6 +14,8 @@ struct DashboardView: View {
         case hardware = "Hardware"
         case ports = "Ports"
         case containersVMs = "Containers & VMs"
+        case storage = "Storage"
+        case workstation = "Workstation"
         case benchmarks = "Benchmarks"
         case updates = "Updates"
         case localAI = "Local AI"
@@ -22,16 +24,17 @@ struct DashboardView: View {
         case tailscale = "Tailscale"
         case remote = "Remote / Host"
         case alerts = "Alerts"
+        case weekly = "Weekly"
         case settings = "Settings"
 
         var id: String { rawValue }
 
         var group: String {
             switch self {
-            case .overview, .hardware, .ports, .containersVMs, .benchmarks, .updates: "Machine"
+            case .overview, .hardware, .ports, .containersVMs, .storage, .workstation, .benchmarks, .updates: "Machine"
             case .localAI, .usage: "AI"
             case .devices, .tailscale, .remote: "Fleet"
-            case .alerts, .settings: "Me"
+            case .alerts, .weekly, .settings: "Me"
             }
         }
 
@@ -41,6 +44,8 @@ struct DashboardView: View {
             case .hardware: "cpu"
             case .ports: "network"
             case .containersVMs: "shippingbox"
+            case .storage: "internaldrive"
+            case .workstation: "wrench.and.screwdriver"
             case .benchmarks: "chart.bar.xaxis"
             case .updates: "arrow.triangle.2.circlepath"
             case .localAI: "brain"
@@ -49,6 +54,7 @@ struct DashboardView: View {
             case .tailscale: "point.3.connected.trianglepath.dotted"
             case .remote: "antenna.radiowaves.left.and.right"
             case .alerts: "bell"
+            case .weekly: "calendar.badge.clock"
             case .settings: "gearshape"
             }
         }
@@ -150,6 +156,8 @@ struct DashboardView: View {
         case .hardware: hardwareContent
         case .ports: portsContent
         case .containersVMs: ContainersVMsView(runtime: runtime)
+        case .storage: StorageView(runtime: runtime)
+        case .workstation: WorkstationView(runtime: runtime)
         case .benchmarks: BenchmarksView(runtime: runtime)
         case .updates: updatesContent
         case .localAI: LocalAIView(runtime: runtime)
@@ -158,6 +166,7 @@ struct DashboardView: View {
         case .tailscale: TailnetView(runtime: runtime)
         case .remote: remoteContent
         case .alerts: alertsContent
+        case .weekly: WeeklyDigestView(runtime: runtime)
         case .settings: SettingsContentView(runtime: runtime)
         }
     }
@@ -630,28 +639,40 @@ struct DashboardView: View {
             "\(entry.port)".contains(query)
                 || entry.processName.lowercased().contains(query)
                 || (entry.project?.lowercased().contains(query) ?? false)
+                || (entry.gitBranch?.lowercased().contains(query) ?? false)
                 || entry.transport.rawValue.contains(query)
         }
     }
 
     private var portsContent: some View {
-        List(filteredPorts) { entry in
-            portRow(entry)
+        let conflicts = PortMonitor.conflictingPorts(in: runtime.ports)
+        return List(filteredPorts) { entry in
+            portRow(entry, isConflict: conflicts.contains(entry.port))
         }
         .listStyle(.plain)
-        .searchable(text: $portQuery, prompt: "Filter by port, process, or project")
+        .searchable(text: $portQuery, prompt: "Filter by port, process, project, or branch")
         .navigationTitle("Ports")
     }
 
-    private func portRow(_ entry: PortEntry) -> some View {
+    private func portRow(_ entry: PortEntry, isConflict: Bool) -> some View {
         HStack(spacing: ArgusTheme.Space.md) {
             Text(verbatim: ":\(entry.port)")
                 .font(.body.monospaced().weight(.medium))
                 .frame(width: 72, alignment: .leading)
             ArgusNeutralTag(text: entry.transport == .tcp ? "TCP" : "UDP")
+            if isConflict {
+                ArgusNeutralTag(text: "Conflict")
+            }
             VStack(alignment: .leading, spacing: ArgusTheme.Space.xs) {
-                Text(entry.project ?? entry.processName)
-                    .font(.body.weight(.medium))
+                HStack(spacing: ArgusTheme.Space.xs) {
+                    Text(entry.project ?? entry.processName)
+                        .font(.body.weight(.medium))
+                    if let branch = entry.gitBranch {
+                        Text(verbatim: branch)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.tertiary)
+                    }
+                }
                 Text(entry.processName)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -661,12 +682,26 @@ struct DashboardView: View {
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
             if runtime.inlineConfirmStopPID == entry.pid {
-                ArgusInlineConfirm(
-                    name: entry.processName,
-                    pid: entry.pid,
-                    onStop: { runtime.stopPort(entry, confirmedSystem: true) },
-                    onCancel: { runtime.inlineConfirmStopPID = nil }
-                )
+                HStack(spacing: ArgusTheme.Space.sm) {
+                    Text(verbatim: "Stop \(entry.processName) (pid \(entry.pid))?")
+                        .font(.caption)
+                        .lineLimit(1)
+                    Button("Stop") {
+                        runtime.stopPort(entry, confirmedSystem: true)
+                    }
+                    .foregroundStyle(ArgusTheme.bad)
+                    .fontWeight(.semibold)
+                    .buttonStyle(.plain)
+                    Button("Stop tree") {
+                        runtime.stopPortTree(entry, confirmedSystem: true)
+                    }
+                    .foregroundStyle(ArgusTheme.bad)
+                    .buttonStyle(.plain)
+                    Button("Cancel") {
+                        runtime.inlineConfirmStopPID = nil
+                    }
+                    .buttonStyle(.plain)
+                }
             } else {
                 Button("Stop") {
                     runtime.inlineConfirmStopPID = entry.pid

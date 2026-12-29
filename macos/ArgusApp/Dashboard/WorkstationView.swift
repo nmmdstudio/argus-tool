@@ -46,15 +46,15 @@ struct WorkstationView: View {
                 )
                 ArgusMetric(
                     label: "Toolchain Drift",
-                    value: snap.map { "\(driftCount)" } ?? "—",
+                    value: snap != nil ? "\(driftCount)" : "—",
                     unit: driftCount == 1 ? "diff" : "diffs",
-                    detail: snap.map { "\($0.toolchains.count) local tool(s) probed" } ?? "Waiting for first probe"
+                    detail: snap.map { "\($0.toolchains.count) local \($0.toolchains.count == 1 ? "tool" : "tools") probed" } ?? "Waiting for first probe"
                 )
                 ArgusMetric(
                     label: "Expiring Certs",
-                    value: snap.map { "\(expiringCount)" } ?? "—",
+                    value: snap != nil ? "\(expiringCount)" : "—",
                     unit: "≤ 14 d",
-                    detail: snap.map { "\($0.certs.count) credential(s) tracked" } ?? "No credentials tracked"
+                    detail: snap.map { "\($0.certs.count) \($0.certs.count == 1 ? "credential" : "credentials") tracked" } ?? "No credentials tracked"
                 )
             }
         }

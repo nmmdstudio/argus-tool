@@ -44,7 +44,7 @@ struct StorageView: View {
                 ArgusMetric(
                     label: "Reclaimable",
                     value: snap.map { TelemetryFormat.gigabytes($0.totalReclaimableBytes) } ?? "—",
-                    detail: snap.map { "\($0.caches.count) dev cache(s)" } ?? "Safe move to Trash"
+                    detail: snap.map { "\($0.caches.count) dev \($0.caches.count == 1 ? "cache" : "caches")" } ?? "Safe move to Trash"
                 )
                 ArgusMetric(
                     label: "Full Forecast",

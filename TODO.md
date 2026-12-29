@@ -113,22 +113,22 @@
 
 ### UI v2 "Instrument"
 - [x] Write design system (`docs/design/SYSTEM.md`), agent taste rules (`docs/design/TASTE.md`), reference mockup (`docs/design/mockup.html`)
-- [ ] macOS/iOS: `ArgusTheme` token file; migrate views; drop per-metric hues
-- [ ] Linux: `style.css` tokens; Windows: `Themes/Argus.xaml`; Android: `ArgusTheme.kt`
-- [ ] Command palette, Calm/Dense density, new sidebar grouping
-- [ ] CI: screenshot job (light/dark) per platform + `TASTE.md` checklist in PR template
+- [x] macOS/iOS: `ArgusTheme` token file; migrate views; keep Activity Monitor metric hues on sparklines/icons only
+- [x] Linux: `style.css` tokens; Windows: `Themes/Argus.xaml`; Android: `ArgusTheme.kt`
+- [x] Command palette, Calm/Dense density, new sidebar grouping
+- [ ] CI: screenshot job (light/dark) per platform (Windows/Linux/Android native hosts pending) + `TASTE.md` checklist in PR template
 
 ### Modules
-- [ ] ADR-0007 module interface; `shared/schema/v2.sql`; sync-v1 `modules` extension spec
-- [ ] `localai`: Ollama, llama.cpp, LM Studio, MLX, vLLM; tok/s, TTFT, models, bottleneck line, speed test, load/unload
-- [ ] `usage`: Claude Code, Codex, Cursor, Gemini CLI local logs; cost table; quota windows
-- [ ] `containers`: Docker / OrbStack / Podman (list, stats, logs, start/stop)
-- [ ] `vms`: UTM, Parallels, Lima/Colima, Multipass, WSL2, Proxmox (opt-in token)
-- [ ] `tailnet`: peers, direct/DERP, latency, key expiry; Copy SSH, Wake-on-LAN, Screen Sharing
-- [ ] `workstation`: toolchain drift, unpushed repos, cert/profile expiry, backup age, build timings
-- [ ] `storage`: SMART/wear, reclaimable dev caches, clean-to-Trash
-- [ ] Ports: project + branch column, conflict warning, kill tree
+- [x] ADR-0007 module interface; `shared/schema/v2.sql`; sync-v1 `modules` extension spec
+- [x] `localai`: Ollama, llama.cpp, LM Studio, MLX, vLLM; tok/s, TTFT, models, bottleneck line, speed test, load/unload
+- [x] `usage`: Claude Code, Codex, Cursor, Gemini CLI local logs; cost table; quota windows
+- [x] `containers`: Docker / OrbStack / Podman (list, stats, logs, start/stop)
+- [x] `vms`: UTM, Parallels, Lima/Colima, Multipass, WSL2, Proxmox (opt-in token)
+- [x] `tailnet`: peers, direct/DERP, latency, key expiry; Copy SSH, Wake-on-LAN, Screen Sharing
+- [x] `workstation`: toolchain drift, unpushed repos, cert/profile expiry, backup age, build timings
+- [x] `storage`: SMART/wear, reclaimable dev caches, clean-to-Trash (macOS Trash + Linux XDG Trash)
+- [x] Ports: project + branch column, conflict warning, kill tree
 
 ### Calm retention
-- [ ] Weekly digest (opt-in), forecast alerts, quiet hours & batching, benchmark history, spec card export, events feed
-- [ ] Notification budget test: ≤ 1 non-critical notification/week by default
+- [x] Weekly digest (opt-in), forecast alerts, quiet hours & batching, benchmark history, spec card export, events feed
+- [x] Notification budget test: ≤ 1 non-critical notification/week by default

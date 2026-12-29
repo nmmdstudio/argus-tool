@@ -356,6 +356,10 @@ struct StorageModuleTests {
         try Data("payload".utf8).write(to: cache.appendingPathComponent("file.txt"))
 
         let trasher = MovingTrasher(trashDirectory: trash)
+        // Captured before the move: URL canonicalization consults the
+        // filesystem, so the expected form must be taken while the item
+        // still exists (directory trailing slash included).
+        let expectedCanonical = canonical(cache)
         let destination = try StorageModule.moveCacheToTrash(
             at: cache, allowedRoots: [root], trasher: trasher
         )
@@ -366,7 +370,7 @@ struct StorageModuleTests {
         #expect(manager.fileExists(atPath: destination.path))
         let payload = try Data(contentsOf: destination.appendingPathComponent("file.txt"))
         #expect(payload == Data("payload".utf8))
-        #expect(trasher.trashed == [canonical(cache)])
+        #expect(trasher.trashed == [expectedCanonical])
     }
 
     @Test func moveCacheToTrashResolvesInRootSymlink() throws {
@@ -385,10 +389,12 @@ struct StorageModuleTests {
         try manager.createSymbolicLink(at: alias, withDestinationURL: realCache)
 
         let trasher = MovingTrasher(trashDirectory: trash)
+        // Captured before the move — see moveCacheToTrashMovesItemInsideRoot.
+        let expectedCanonical = canonical(realCache)
         let destination = try StorageModule.moveCacheToTrash(
             at: alias, allowedRoots: [root], trasher: trasher
         )
-        #expect(trasher.trashed == [canonical(realCache)])
+        #expect(trasher.trashed == [expectedCanonical])
         #expect(!manager.fileExists(atPath: realCache.path))
         #expect(manager.fileExists(atPath: destination.path))
     }

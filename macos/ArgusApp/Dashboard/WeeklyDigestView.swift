@@ -67,11 +67,11 @@ struct WeeklyDigestView: View {
                             label: "Build Hours",
                             value: String(format: "%.1f", report.buildHours),
                             unit: "hr",
-                            detail: "\(report.eventsCount) machine event(s)"
+                            detail: "\(report.eventsCount) machine \(report.eventsCount == 1 ? "event" : "events")"
                         )
                         ArgusMetric(
                             label: "Coding Tokens",
-                            value: "\(report.totalTokens.formatted())",
+                            value: compactTokens(report.totalTokens),
                             detail: String(format: "$%.2f est. (local logs)", report.estimatedCostUSD)
                         )
                         ArgusMetric(
@@ -305,5 +305,14 @@ struct WeeklyDigestView: View {
                 }
             }
         }
+    }
+
+    private func compactTokens(_ count: Int) -> String {
+        if count >= 1_000_000 {
+            return String(format: "%.2fM", Double(count) / 1_000_000)
+        } else if count >= 1_000 {
+            return String(format: "%.1fK", Double(count) / 1_000)
+        }
+        return "\(count)"
     }
 }

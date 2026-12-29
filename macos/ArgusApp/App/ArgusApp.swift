@@ -189,6 +189,48 @@ final class ArgusAppDelegate: NSObject, NSApplicationDelegate {
             colorScheme: .dark,
             to: directory.appendingPathComponent("mac-tailnet-dark.png")
         )
+        render(
+            WorkstationView(runtime: runtime),
+            size: NSSize(width: 960, height: 720),
+            appearance: .aqua,
+            colorScheme: .light,
+            to: directory.appendingPathComponent("mac-workstation-light.png")
+        )
+        render(
+            WorkstationView(runtime: runtime),
+            size: NSSize(width: 960, height: 720),
+            appearance: .darkAqua,
+            colorScheme: .dark,
+            to: directory.appendingPathComponent("mac-workstation-dark.png")
+        )
+        render(
+            StorageView(runtime: runtime),
+            size: NSSize(width: 960, height: 720),
+            appearance: .aqua,
+            colorScheme: .light,
+            to: directory.appendingPathComponent("mac-storage-light.png")
+        )
+        render(
+            StorageView(runtime: runtime),
+            size: NSSize(width: 960, height: 720),
+            appearance: .darkAqua,
+            colorScheme: .dark,
+            to: directory.appendingPathComponent("mac-storage-dark.png")
+        )
+        render(
+            WeeklyDigestView(runtime: runtime),
+            size: NSSize(width: 960, height: 720),
+            appearance: .aqua,
+            colorScheme: .light,
+            to: directory.appendingPathComponent("mac-weekly-light.png")
+        )
+        render(
+            WeeklyDigestView(runtime: runtime),
+            size: NSSize(width: 960, height: 720),
+            appearance: .darkAqua,
+            colorScheme: .dark,
+            to: directory.appendingPathComponent("mac-weekly-dark.png")
+        )
 
         NSApp.terminate(nil)
     }

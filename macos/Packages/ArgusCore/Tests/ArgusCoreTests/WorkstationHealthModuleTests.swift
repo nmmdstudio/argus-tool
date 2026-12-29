@@ -361,7 +361,7 @@ struct WorkstationHealthModuleTests {
         )
         #expect(withoutID?.id == "argus/npm run build")
 
-        let garbage = WorkstationHealthModule.parseBuildTimingLine(#"{"broken"#
+        let garbage = WorkstationHealthModule.parseBuildTimingLine(#"{"broken"#)
         #expect(garbage == nil)
         let blank = WorkstationHealthModule.parseBuildTimingLine("   ")
         #expect(blank == nil)
