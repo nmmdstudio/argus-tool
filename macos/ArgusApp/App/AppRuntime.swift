@@ -67,6 +67,16 @@ final class AppRuntime {
     var remoteEndpoints: RemoteEndpointConfig = RemoteEndpointConfig()
     var endpointsMessage: String?
 
+    // UI v2 (Milestone 8)
+    /// Density setting (SYSTEM.md §6), persisted under `uiDensityConfigKey`.
+    var dataDensity: ArgusTheme.DataDensity = .calm
+    /// `⌘K` command palette (CommandPaletteView).
+    var isCommandPalettePresented: Bool = false
+    /// Port PID whose row is currently showing an inline stop confirmation.
+    var inlineConfirmStopPID: Int32?
+    /// App launch time — drives the Overview status-line uptime.
+    let startedAt: Date = .now
+
     // Benchmarks & Trends
     var isRecordingBenchmark: Bool = false
     var activeBenchmarkName: String = ""
@@ -84,8 +94,32 @@ final class AppRuntime {
     var licenseMessage: String?
 
     // User actions & alerts
-    var pendingSystemStop: PortEntry?
     var lastActionMessage: String?
+
+    /// MetricsStore `app_config` key for the density setting.
+    static let uiDensityConfigKey = "ui_density"
+
+    /// Short host name for the Overview status line and popover header.
+    var hostName: String {
+        Host.current().localizedName ?? ProcessInfo.processInfo.hostName
+    }
+
+    /// How fleet viewers can reach this Mac right now (SYSTEM.md §3.1).
+    var routeLabel: String {
+        isHostModeEnabled ? "LAN" : "Host off"
+    }
+
+    /// Up to the three things that need the user now (popover + Overview).
+    var needsAttentionItems: [String] {
+        var items: [String] = recentAlerts.prefix(3).map { "\($0.title): \($0.message)" }
+        if let hostError {
+            items.append("Host Mode: \(hostError)")
+        }
+        if !outdatedPackages.isEmpty {
+            items.append("\(outdatedPackages.count) outdated Homebrew packages")
+        }
+        return items
+    }
 
     private let bus = CollectorBus(collectors: [
         CpuMemoryCollector(),
@@ -392,10 +426,23 @@ final class AppRuntime {
         }
     }
 
+    /// Switch Calm/Dense density (SYSTEM.md §6) and persist the choice.
+    func setDataDensity(_ density: ArgusTheme.DataDensity) {
+        dataDensity = density
+        guard hasPersistentStore else { return }
+        Task {
+            try? await metricsStore.setConfigValue(density.rawValue, forKey: Self.uiDensityConfigKey)
+        }
+    }
+
     private func loadInitialConfigAndPing() async {
         guard hasPersistentStore else { return }
         let optOut = (try? await metricsStore.configValue(forKey: ActiveDevicePing.optOutKey)) == "true"
         analyticsOptOut = optOut
+        if let rawDensity = try? await metricsStore.configValue(forKey: Self.uiDensityConfigKey),
+           let density = ArgusTheme.DataDensity(rawValue: rawDensity) {
+            dataDensity = density
+        }
         if let rawLicense = try? await metricsStore.configValue(forKey: LicenseManager.configKey),
            let decoded = try? LicenseManager.decodeState(from: rawLicense) {
             licenseState = LicenseManager.effectiveState(decoded)
@@ -682,6 +729,9 @@ final class AppRuntime {
 
     // MARK: - Ports
 
+    /// Stop a listener. UIs confirm inline first (`inlineConfirmStopPID` +
+    /// `confirmedSystem: true`); a programmatic call that hits a critical
+    /// daemon surfaces the inline confirmation on its row instead of a modal.
     func stopPort(_ entry: PortEntry, confirmedSystem: Bool = false) {
         do {
             try portMonitor.terminate(
@@ -689,7 +739,7 @@ final class AppRuntime {
                 processName: entry.processName,
                 allowConfirmedSystem: confirmedSystem
             )
-            pendingSystemStop = nil
+            inlineConfirmStopPID = nil
             lastActionMessage = "Sent SIGTERM to \(entry.processName) (:\(entry.port))"
             Task {
                 try? await Task.sleep(for: .milliseconds(300))
@@ -701,7 +751,7 @@ final class AppRuntime {
         } catch let error as PortMonitor.TerminationError {
             switch error {
             case .confirmationRequired:
-                pendingSystemStop = entry
+                inlineConfirmStopPID = entry.pid
             case let .blocked(reason):
                 lastActionMessage = "Blocked: \(reason)"
             case let .signalFailed(code):
@@ -710,6 +760,69 @@ final class AppRuntime {
         } catch {
             lastActionMessage = error.localizedDescription
         }
+    }
+
+    // MARK: - Screenshot seeding (Milestone 8)
+
+    /// Populate plausible, uneven demo telemetry so `--render-screenshots`
+    /// captures honest-looking light/dark shots (TASTE.md §2: no `99.9%`).
+    func seedDemoSnapshotForScreenshots() {
+        let now = Date()
+        let totalBytes = UInt64(17_179_869_184) // 16.0 GB
+        let cpuSeries: [Double] = [
+            18.3, 22.1, 31.7, 24.6, 19.8, 27.4, 21.2, 29.5, 23.8, 25.1,
+            17.6, 28.3, 24.6, 20.9, 26.7, 22.4, 30.2, 23.5, 25.9, 24.6,
+        ]
+
+        var samples: [SystemSnapshot] = []
+        for (offset, cpu) in cpuSeries.enumerated() {
+            let usedBytes = UInt64((11.2 + Double(offset % 5) * 0.08) * 1_073_741_824)
+            let timestamp = now.addingTimeInterval(Double(offset - cpuSeries.count + 1))
+            let gpu = GpuMetrics(usagePercent: 8.4 + Double(offset % 7) * 1.7)
+            let thermal = ThermalReading(sensor: "CPU", celsius: 45.8 + Double(offset % 4) * 0.6)
+            let network = NetworkThroughput(
+                bytesPerSecondIn: 2_200_000 + offset * 91_000,
+                bytesPerSecondOut: 380_000 + offset * 3_300
+            )
+            let memory = MemoryMetrics(totalBytes: totalBytes, usedBytes: usedBytes, pressure: .nominal)
+            samples.append(
+                SystemSnapshot(
+                    timestamp: timestamp,
+                    cpu: CpuMetrics(usagePercent: cpu),
+                    memory: memory,
+                    gpu: gpu,
+                    thermal: thermal,
+                    network: network
+                )
+            )
+        }
+        history = samples
+
+        let latestGPU = GpuMetrics(usagePercent: 14.2)
+        let latestThermal = ThermalReading(sensor: "CPU", celsius: 47.2)
+        let latestNetwork = NetworkThroughput(
+            bytesPerSecondIn: 3_565_158,  // 3.40 MB/s
+            bytesPerSecondOut: 421_888    // 412.0 KB/s
+        )
+        let latestMemory = MemoryMetrics(
+            totalBytes: totalBytes,
+            usedBytes: 12_240_526_479, // 11.4 of 16.0 GB
+            pressure: .nominal
+        )
+        latestSnapshot = SystemSnapshot(
+            timestamp: now,
+            cpu: CpuMetrics(usagePercent: 24.6),
+            memory: latestMemory,
+            gpu: latestGPU,
+            thermal: latestThermal,
+            network: latestNetwork
+        )
+
+        ports = [
+            PortEntry(port: 5173, transport: .tcp, pid: 52_044, processName: "vite", project: "argus-mockup"),
+            PortEntry(port: 3000, transport: .tcp, pid: 48_211, processName: "next-server", project: "argus-site"),
+            PortEntry(port: 8000, transport: .tcp, pid: 3_390, processName: "uvicorn", project: "thesis-ml"),
+        ]
     }
 }
 
@@ -733,5 +846,28 @@ enum TelemetryFormat {
     static func memoryPercent(_ memory: MemoryMetrics) -> Double {
         guard memory.totalBytes > 0 else { return 0 }
         return min(max(Double(memory.usedBytes) / Double(memory.totalBytes) * 100.0, 0), 100)
+    }
+
+    /// Relative time under 1 h (`12 s ago`, `4 min ago`), absolute after (SYSTEM.md §5).
+    static func relativeTime(from date: Date, now: Date = .now) -> String {
+        let seconds = max(0, now.timeIntervalSince(date))
+        if seconds < 60 {
+            return "\(Int(seconds)) s ago"
+        }
+        let minutes = Int(seconds / 60)
+        if minutes < 60 {
+            return "\(minutes) min ago"
+        }
+        return date.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    /// Uptime for the Overview status line (`up 12 d`, `up 3 hr 5 min`).
+    static func uptime(from start: Date, now: Date = .now) -> String {
+        let formatter = DateComponentsFormatter()
+        formatter.allowedUnits = [.day, .hour, .minute]
+        formatter.unitsStyle = .abbreviated
+        formatter.maximumUnitCount = 2
+        let text = formatter.string(from: max(0, now.timeIntervalSince(start))) ?? "0m"
+        return "up \(text)"
     }
 }

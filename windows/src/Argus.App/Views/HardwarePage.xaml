@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Argus.App.Views.HardwarePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:app="using:Argus.App"
+    mc:Ignorable="d"
+    NavigationCacheMode="Disabled">
+
+    <!--
+      Hardware: GPU, NPU, thermals and brightness (§1.3 metric.neutral role
+      = secondary text). An InfoBadge on the GPU card surfaces a reading
+      while the sensor service is live (§3.1).
+    -->
+    <ScrollViewer Padding="16,12,16,16">
+        <StackPanel Spacing="8">
+            <Grid ColumnSpacing="8" RowSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Border Style="{StaticResource ArgusCard}">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="2">
+                            <TextBlock Style="{StaticResource ArgusMetricLabel}" Text="GPU" />
+                            <TextBlock Style="{StaticResource ArgusMetricValue}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       Text="{x:Bind app:TelemetryFormat.GpuPercent(Runtime.LatestSnapshot), Mode=OneWay}" />
+                            <TextBlock Style="{StaticResource ArgusMetricLabel}"
+                                       Text="{x:Bind app:TelemetryFormat.SensorSourceText(Runtime.LatestSnapshot), Mode=OneWay}" />
+                        </StackPanel>
+                        <InfoBadge Grid.Column="1" VerticalAlignment="Top"
+                                   Visibility="{x:Bind app:TelemetryFormat.GpuBadgeVisibility(Runtime.LatestSnapshot), Mode=OneWay}" />
+                    </Grid>
+                </Border>
+
+                <Border Grid.Column="1" Style="{StaticResource ArgusCard}">
+                    <StackPanel Spacing="2">
+                        <TextBlock Style="{StaticResource ArgusMetricLabel}" Text="NPU" />
+                        <TextBlock Style="{StaticResource ArgusMetricValue}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   Text="{x:Bind app:TelemetryFormat.NpuPercent(Runtime.LatestSnapshot), Mode=OneWay}" />
+                        <TextBlock Style="{StaticResource ArgusMetricLabel}"
+                                   Text="{x:Bind app:TelemetryFormat.SensorSourceText(Runtime.LatestSnapshot), Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Grid.Row="1" Style="{StaticResource ArgusCard}">
+                    <StackPanel Spacing="2">
+                        <TextBlock Style="{StaticResource ArgusMetricLabel}" Text="Thermal" />
+                        <TextBlock Style="{StaticResource ArgusMetricValue}"
+                                   Foreground="{x:Bind app:TelemetryFormat.ThermalBrush(Runtime.LatestSnapshot), Mode=OneWay}"
+                                   Text="{x:Bind app:TelemetryFormat.ThermalCelsius(Runtime.LatestSnapshot), Mode=OneWay}" />
+                        <TextBlock Style="{StaticResource ArgusMetricLabel}"
+                                   Text="{x:Bind app:TelemetryFormat.ThermalStateText(Runtime.LatestSnapshot), Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Grid.Row="1" Grid.Column="1" Style="{StaticResource ArgusCard}">
+                    <StackPanel Spacing="2">
+                        <TextBlock Style="{StaticResource ArgusMetricLabel}" Text="Display brightness" />
+                        <TextBlock Style="{StaticResource ArgusMetricValue}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   Text="{x:Bind app:TelemetryFormat.BrightnessPercent(Runtime.LatestSnapshot), Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <Border Style="{StaticResource ArgusCard}">
+                <StackPanel Spacing="4">
+                    <TextBlock Style="{StaticResource ArgusMetricLabel}" Text="Sensor service" />
+                    <TextBlock FontSize="14"
+                               TextWrapping="Wrap"
+                               Text="GPU, NPU and thermal readings come from the privileged ArgusSensorService over the ArgusSensorPipe. When the service is not installed, the cards show '—' and nothing else changes." />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

@@ -4,9 +4,10 @@ import SwiftUI
 
 /// Live telemetry and listening ports for one paired Mac.
 ///
-/// Layering (docs/design/DESIGN.md §2): the ambient canvas sits at the back; metric cards,
-/// sparklines and the ports list are solid content; only the connection / route / permission
-/// pills float above the scrolling content as glass.
+/// v3 native-first (SYSTEM.md): everything sits on the system grouped background; cards are
+/// solid system fills; the status line is a 6×6 square plus a word with neutral tags for
+/// route and permission. Metric hues appear on icons and sparklines only — value text stays
+/// `.primary`. Single-process stops confirm inline in the row, never in a modal.
 struct HostDetailView: View {
     let host: PairedHost
     let hostStore: HostStore
@@ -14,45 +15,32 @@ struct HostDetailView: View {
     @State private var session = HostSession()
     /// Bumped by the Retry button to restart the connection task immediately.
     @State private var connectionAttempt = 0
+    /// The port row currently showing its inline stop confirmation, if any.
     @State private var stopCandidate: PortEntry?
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: ArgusTheme.Space.md) {
+                statusLine
                 messages
                 if let snapshot = session.snapshot {
                     // Stale values lose their colour rather than their opacity: the numbers stay
                     // fully legible while the semantic colours stop claiming to be current.
                     MetricGrid(snapshot: snapshot)
                         .saturation(session.isConnected ? 1 : 0)
-                    HistoryCard(
-                        cpu: session.cpuHistory,
-                        memory: session.memoryHistory,
-                        memoryTint: ArgusTheme.memoryPressure(snapshot.memory.pressure)
-                    )
-                    .saturation(session.isConnected ? 1 : 0)
+                    HistoryCard(cpu: session.cpuHistory, memory: session.memoryHistory)
+                        .saturation(session.isConnected ? 1 : 0)
                 } else {
                     waitingPlaceholder
                 }
                 portsSection
             }
-            .padding(.horizontal)
-            .padding(.top, 8)
-            .padding(.bottom)
+            .padding(.horizontal, ArgusTheme.Space.lg)
+            .padding(.top, ArgusTheme.Space.sm)
+            .padding(.bottom, ArgusTheme.Space.lg)
         }
-        .background {
-            ArgusAmbientBackground()
-        }
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .argusSoftScrollEdge()
-        .argusFloatingHeader {
-            HostHeaderPills(
-                state: session.state,
-                permission: session.permission,
-                showsRetry: showsRetry
-            ) {
-                connectionAttempt += 1
-            }
-        }
         .navigationTitle(host.name)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: connectionAttempt) {
@@ -60,22 +48,6 @@ struct HostDetailView: View {
         }
         .onDisappear {
             Task { await session.disconnect() }
-        }
-        .confirmationDialog(
-            stopCandidate.map { "Stop \($0.processName)?" } ?? "",
-            isPresented: Binding(
-                get: { stopCandidate != nil },
-                set: { if !$0 { stopCandidate = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: stopCandidate
-        ) { entry in
-            Button("Stop Process", role: .destructive) {
-                Task { await session.stop(entry) }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { entry in
-            Text(verbatim: "\(host.name) will terminate \(entry.processName) (PID \(entry.pid)), which is listening on port \(entry.port). Unsaved work in that process may be lost.")
         }
     }
 
@@ -87,18 +59,66 @@ struct HostDetailView: View {
         return true
     }
 
+    // MARK: - Status line (SYSTEM.md §3.1)
+
+    /// Connection word + square, route and permission as neutral tags, and Retry when it can
+    /// help. Replaces the old floating glass pills with a plain top row.
+    private var statusLine: some View {
+        HStack(spacing: ArgusTheme.Space.sm) {
+            ArgusStatusSquare(color: ArgusTheme.connection(session.state), word: statusWord)
+            if let route {
+                ArgusNeutralTag(route.rawValue)
+            }
+            if let permission = session.permission {
+                ArgusNeutralTag(permission.badge)
+            }
+            Spacer(minLength: 0)
+            if showsRetry {
+                Button("Retry") {
+                    connectionAttempt += 1
+                }
+                .font(.subheadline.weight(.medium))
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .frame(minWidth: ArgusTheme.minimumHitTarget, minHeight: ArgusTheme.minimumHitTarget)
+            }
+        }
+        .padding(.horizontal, ArgusTheme.Space.xs)
+        .frame(minHeight: ArgusTheme.minimumHitTarget)
+    }
+
+    private var statusWord: String {
+        switch session.state {
+        case .disconnected: "Disconnected"
+        case .connecting: "Connecting…"
+        case .connected: "Connected"
+        case .failed: "Connection failed"
+        }
+    }
+
+    private var activeHost: String? {
+        switch session.state {
+        case let .connecting(host), let .connected(host): host
+        case .disconnected, .failed: nil
+        }
+    }
+
+    private var route: NetworkRoute? {
+        activeHost.map(NetworkRoute.init(host:))
+    }
+
     // MARK: - Messages
 
     @ViewBuilder
     private var messages: some View {
         let failure = session.isConnected ? nil : session.lastFailure
         if failure != nil || session.notice != nil || remoteSummary != nil || !session.activeAlerts.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: ArgusTheme.Space.md) {
                 if let remoteSummary {
                     Text(remoteSummary)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, ArgusTheme.Space.xs)
                 }
                 if !session.activeAlerts.isEmpty {
                     alertCards
@@ -115,13 +135,13 @@ struct HostDetailView: View {
         }
     }
 
-    // MARK: - Alerts (content layer: solid semantic tinted cards, never glass)
+    // MARK: - Alerts
 
-    /// Sustained-threshold alerts, newest first. Colour is never the only signal:
-    /// each card carries a severity text badge, and the whole block desaturates with
-    /// the metrics when the link drops (stale ≠ live, DESIGN.md §1.1.5).
+    /// Sustained-threshold alerts, newest first. Colour is never the only signal: each card
+    /// carries a status square with a severity word, and the whole block desaturates with
+    /// the metrics when the link drops (stale ≠ live).
     private var alertCards: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: ArgusTheme.Space.md) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Alerts")
                     .font(.headline)
@@ -130,19 +150,16 @@ struct HostDetailView: View {
                     Button("Clear", action: { session.clearAlerts() })
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Color(.tertiarySystemFill), in: Capsule())
+                        .padding(.horizontal, ArgusTheme.Space.sm)
                         .frame(
                             minWidth: ArgusTheme.minimumHitTarget,
                             minHeight: ArgusTheme.minimumHitTarget
                         )
                         .contentShape(.rect)
-                        .buttonStyle(.plain)
                         .accessibilityLabel("Clear all alerts")
                 }
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, ArgusTheme.Space.xs)
 
             ForEach(session.activeAlerts) { event in
                 AlertCard(event: event) {
@@ -154,10 +171,10 @@ struct HostDetailView: View {
     }
 
     private func failureMessage(_ failure: HostSession.Failure) -> some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: ArgusTheme.Space.md) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(ArgusTheme.destructive)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: ArgusTheme.Space.xs) {
                 switch failure {
                 case .missingToken:
                     Text("The pairing token for \(host.name) is missing from this device's Keychain. Remove this Mac and pair it again.")
@@ -175,8 +192,8 @@ struct HostDetailView: View {
             Spacer(minLength: 0)
         }
         .font(.footnote)
-        .padding(14)
-        .argusContentCard(cornerRadius: 16)
+        .padding(ArgusTheme.Space.lg)
+        .argusContentCard()
     }
 
     private var remoteSummary: String? {
@@ -197,14 +214,14 @@ struct HostDetailView: View {
             Text("Live metrics appear here once \(host.name) starts streaming.")
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
+        .padding(.vertical, ArgusTheme.Space.md)
         .argusContentCard()
     }
 
     // MARK: - Ports
 
     private var portsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: ArgusTheme.Space.md) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Listening Ports")
                     .font(.headline)
@@ -216,7 +233,7 @@ struct HostDetailView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, ArgusTheme.Space.xs)
 
             VStack(spacing: 0) {
                 if session.ports.isEmpty {
@@ -224,19 +241,24 @@ struct HostDetailView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
+                        .padding(ArgusTheme.Space.lg)
                 } else {
                     ForEach(session.ports) { entry in
                         PortRow(
                             entry: entry,
                             canStop: session.permission == .rw,
-                            isStopping: session.pendingStops.contains(entry.pid)
-                        ) {
-                            stopCandidate = entry
-                        }
+                            isStopping: session.pendingStops.contains(entry.pid),
+                            isConfirming: stopCandidate?.id == entry.id,
+                            onStopRequested: { stopCandidate = entry },
+                            onStopConfirmed: {
+                                stopCandidate = nil
+                                Task { await session.stop(entry) }
+                            },
+                            onStopCancelled: { stopCandidate = nil }
+                        )
                         if entry.id != session.ports.last?.id {
                             Divider()
-                                .padding(.leading, 14)
+                                .padding(.leading, ArgusTheme.Space.lg)
                         }
                     }
                 }
@@ -247,156 +269,48 @@ struct HostDetailView: View {
                 Text("This pairing is read-only. To stop processes from here, allow remote stop in Argus on the Mac.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, ArgusTheme.Space.xs)
             }
         }
     }
 }
 
-// MARK: - Floating header (chrome layer: glass)
+// MARK: - Alerts
 
-/// Connection state, route and permission as sibling glass pills that float above the
-/// scrolling telemetry. They share one container so they blend instead of stacking glass.
-private struct HostHeaderPills: View {
-    let state: SyncConnectionState
-    let permission: SyncPermission?
-    let showsRetry: Bool
-    let onRetry: () -> Void
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        ArgusGlassContainer(spacing: 10) {
-            HStack(spacing: 8) {
-                statusPill
-                if let route {
-                    routePill(route)
-                }
-                if let permission {
-                    permissionPill(permission)
-                }
-                Spacer(minLength: 0)
-                if showsRetry {
-                    Button("Retry", systemImage: "arrow.clockwise", action: onRetry)
-                        .font(.subheadline.weight(.medium))
-                        .argusGlassButtonStyle()
-                }
-            }
-        }
-        .padding(.horizontal)
-        .padding(.vertical, 8)
-        .animation(reduceMotion ? nil : .smooth, value: state)
-        .animation(reduceMotion ? nil : .smooth, value: permission)
-    }
-
-    private var statusPill: some View {
-        HStack(spacing: 8) {
-            if case .connecting = state {
-                ProgressView()
-                    .controlSize(.small)
-            } else {
-                Circle()
-                    .fill(ArgusTheme.connection(state))
-                    .frame(width: 9, height: 9)
-            }
-            Text(title)
-                .font(.subheadline.weight(.medium))
-                .monospacedDigit()
-                .lineLimit(1)
-                .truncationMode(.middle)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .argusGlassSurface()
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityTitle)
-    }
-
-    private func routePill(_ route: NetworkRoute) -> some View {
-        Label(route.rawValue, systemImage: route.systemImage)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(ArgusTheme.route(route))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .fixedSize()
-            .argusGlassSurface()
-            .accessibilityLabel("Connected over \(route.rawValue)")
-    }
-
-    private func permissionPill(_ permission: SyncPermission) -> some View {
-        Label(permission.badge, systemImage: permission == .rw ? "lock.open.fill" : "lock.fill")
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(ArgusTheme.permission(permission))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .fixedSize()
-            .argusGlassSurface()
-            .accessibilityLabel(permission == .rw ? "Remote stop allowed" : "Read-only")
-    }
-
-    private var activeHost: String? {
-        switch state {
-        case let .connecting(host), let .connected(host): host
-        case .disconnected, .failed: nil
-        }
-    }
-
-    private var route: NetworkRoute? {
-        activeHost.map(NetworkRoute.init(host:))
-    }
-
-    private var title: String {
-        switch state {
-        case .disconnected: "Disconnected"
-        case let .connecting(host): "Connecting to \(host)…"
-        case let .connected(host): host
-        case .failed: "Connection failed"
-        }
-    }
-
-    private var accessibilityTitle: String {
-        switch state {
-        case let .connected(host): "Connected to \(host)"
-        default: title
-        }
-    }
-}
-
-// MARK: - Alerts (content layer)
-
-/// One sustained-threshold alert as a solid, semantically tinted card: severity icon and
-/// badge carry the colour, the title and message carry the meaning, the timestamp grounds
-/// it in time, and the ✕ dismisses exactly this alert. Solid fill — no glass on content.
+/// One sustained-threshold alert as a neutral card: the severity icon and the status square
+/// carry the colour, the title and message carry the meaning, and the timestamp grounds it
+/// in time. No tinted surface — the card itself stays a plain content fill.
 private struct AlertCard: View {
     let event: AlertEvent
     let onDismiss: () -> Void
 
-    /// Critical = destructive red, warning = orange (DESIGN.md §1.3 semantic roles).
     private var tint: Color {
-        event.severity == .critical ? ArgusTheme.destructive : .orange
+        event.severity == .critical ? ArgusTheme.bad : ArgusTheme.warn
     }
 
     private var systemImage: String {
         event.severity == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill"
     }
 
+    private var severityWord: String {
+        switch event.severity {
+        case .warning: "Warning"
+        case .critical: "Critical"
+        }
+    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: ArgusTheme.Space.md) {
             Image(systemName: systemImage)
                 .font(.title3)
                 .foregroundStyle(tint)
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: ArgusTheme.Space.xs) {
+                HStack(spacing: ArgusTheme.Space.sm) {
                     Text(event.title)
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
-                    Text(event.severity.rawValue.capitalized)
-                        .font(.caption2.weight(.bold))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .foregroundStyle(tint)
-                        .background(tint.opacity(0.15), in: Capsule())
+                    ArgusStatusSquare(color: tint, word: severityWord)
                 }
                 Text(event.message)
                     .font(.footnote)
@@ -418,19 +332,19 @@ private struct AlertCard: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Dismiss alert: \(event.title)")
         }
-        .padding(14)
-        .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(ArgusTheme.Space.lg)
+        .argusContentCard()
     }
 }
 
-// MARK: - Notices (content layer)
+// MARK: - Notices
 
 private struct NoticeBanner: View {
     let notice: HostSession.Notice
     let onDismiss: () -> Void
 
     var body: some View {
-        HStack(alignment: .center, spacing: 8) {
+        HStack(alignment: .center, spacing: ArgusTheme.Space.sm) {
             Label(notice.text, systemImage: notice.isError ? "xmark.octagon.fill" : "checkmark.circle.fill")
                 .font(.footnote)
                 .monospacedDigit()
@@ -446,16 +360,17 @@ private struct NoticeBanner: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Dismiss")
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 2)
-        .argusContentCard(cornerRadius: 16)
+        .padding(.leading, ArgusTheme.Space.lg)
+        .padding(.trailing, ArgusTheme.Space.xs)
+        .argusContentCard()
     }
 }
 
-// MARK: - Metric cards (content layer: solid, never glass)
+// MARK: - Metric cards
 
 /// Two-column grid of metric cards. CPU, memory and network are always present; GPU, NPU,
-/// thermal and brightness cards appear only when the host reports them.
+/// thermal and brightness cards appear only when the host reports them. Icon tints carry the
+/// Activity Monitor metric hues; value text always stays `.primary`.
 private struct MetricGrid: View {
     let snapshot: SystemSnapshot
 
@@ -476,7 +391,7 @@ private struct MetricGrid: View {
 
     var body: some View {
         // `Grid` (not `LazyVGrid`) so both cards in a row share the taller card's height.
-        Grid(horizontalSpacing: 12, verticalSpacing: 12) {
+        Grid(horizontalSpacing: ArgusTheme.Space.md, verticalSpacing: ArgusTheme.Space.md) {
             ForEach(rows, id: \.self) { row in
                 GridRow {
                     ForEach(row, id: \.self) { metric in
@@ -501,40 +416,42 @@ private struct MetricGrid: View {
 
         case .memory:
             let pressure = snapshot.memory.pressure
-            MetricCard(title: "Memory", systemImage: "memorychip", tint: ArgusTheme.memoryPressure(pressure)) {
+            MetricCard(title: "Memory", systemImage: "memorychip", tint: ArgusTheme.memory) {
                 MetricValue(
                     TelemetryFormat.gigabytes(snapshot.memory.usedBytes),
                     detail: "/ \(TelemetryFormat.gigabytes(snapshot.memory.totalBytes)) GB"
                 )
-                PressureBadge(pressure: pressure)
+                ArgusStatusSquare(
+                    color: ArgusTheme.memoryPressure(pressure),
+                    word: pressure.label
+                )
             }
 
         case .network:
-            MetricCard(title: "Network", systemImage: "network", tint: ArgusTheme.networkDownload) {
+            MetricCard(title: "Network", systemImage: "network", tint: ArgusTheme.network) {
                 NetworkRateLine(
                     systemImage: "arrow.down",
                     label: "Download",
-                    tint: ArgusTheme.networkDownload,
                     rate: snapshot.network.bytesPerSecondIn
                 )
                 NetworkRateLine(
                     systemImage: "arrow.up",
                     label: "Upload",
-                    tint: ArgusTheme.networkUpload,
                     rate: snapshot.network.bytesPerSecondOut
                 )
             }
 
         case .gpu:
             if let gpu = snapshot.gpu {
-                MetricCard(title: "GPU", systemImage: "square.stack.3d.up", tint: ArgusTheme.neutralMetric) {
+                MetricCard(title: "GPU", systemImage: "square.stack.3d.up", tint: ArgusTheme.gpu) {
                     MetricValue(TelemetryFormat.percent(gpu.usagePercent))
                 }
             }
 
         case .npu:
             if let npu = snapshot.npu {
-                MetricCard(title: "Neural Engine", systemImage: "brain", tint: ArgusTheme.neutralMetric) {
+                // No dedicated hue for the Neural Engine — the icon stays neutral.
+                MetricCard(title: "Neural Engine", systemImage: "brain", tint: Color.secondary) {
                     MetricValue(TelemetryFormat.percent(npu.usagePercent))
                 }
             }
@@ -544,7 +461,7 @@ private struct MetricGrid: View {
                 MetricCard(
                     title: "Thermal",
                     systemImage: "thermometer.medium",
-                    tint: ArgusTheme.thermal(celsius: thermal.celsius)
+                    tint: ArgusTheme.temperature
                 ) {
                     MetricValue(TelemetryFormat.celsius(thermal.celsius))
                     Text(thermal.sensor)
@@ -556,7 +473,7 @@ private struct MetricGrid: View {
 
         case .brightness:
             if let brightness = snapshot.brightness {
-                MetricCard(title: "Brightness", systemImage: "sun.max", tint: ArgusTheme.neutralMetric) {
+                MetricCard(title: "Brightness", systemImage: "sun.max", tint: Color.secondary) {
                     MetricValue(TelemetryFormat.percent(brightness.level * 100))
                 }
             }
@@ -564,7 +481,7 @@ private struct MetricGrid: View {
     }
 }
 
-/// One KPI card. The title recedes (secondary text); only the icon carries the semantic colour,
+/// One KPI card. The title recedes (secondary text); only the icon carries the metric hue,
 /// so the value is the first thing the eye lands on.
 private struct MetricCard<Content: View>: View {
     let title: String
@@ -573,7 +490,7 @@ private struct MetricCard<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ArgusTheme.Space.sm) {
             Label {
                 Text(title)
                     .foregroundStyle(.secondary)
@@ -585,7 +502,7 @@ private struct MetricCard<Content: View>: View {
             .lineLimit(1)
             content
         }
-        .padding(14)
+        .padding(ArgusTheme.Space.lg)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .argusContentCard()
         .accessibilityElement(children: .combine)
@@ -593,6 +510,7 @@ private struct MetricCard<Content: View>: View {
 }
 
 /// Large live number with an optional smaller trailing detail (`9.4` + `/ 16.0 GB`).
+/// Value text is always `.primary` with tabular digits — never tinted by the metric hue.
 private struct MetricValue: View {
     let value: String
     let detail: String?
@@ -603,7 +521,7 @@ private struct MetricValue: View {
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
+        HStack(alignment: .firstTextBaseline, spacing: ArgusTheme.Space.xs) {
             Text(value)
                 .font(.title.weight(.semibold))
                 .monospacedDigit()
@@ -620,18 +538,19 @@ private struct MetricValue: View {
     }
 }
 
+/// One direction of the network card. Both directions share the network hue; the arrow
+/// glyph carries the direction (solid vs dashed is for chart series, not icons).
 private struct NetworkRateLine: View {
     let systemImage: String
     let label: String
-    let tint: Color
     let rate: Int
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: ArgusTheme.Space.sm) {
             Image(systemName: systemImage)
                 .font(.footnote.weight(.bold))
-                .foregroundStyle(tint)
-                .frame(width: 14)
+                .foregroundStyle(ArgusTheme.network)
+                .frame(width: ArgusTheme.Space.lg)
             Text(TelemetryFormat.byteRate(rate))
                 .font(.body.weight(.semibold))
                 .monospacedDigit()
@@ -643,41 +562,26 @@ private struct NetworkRateLine: View {
     }
 }
 
-private struct PressureBadge: View {
-    let pressure: MemoryMetrics.Pressure
-
-    var body: some View {
-        let tint = ArgusTheme.memoryPressure(pressure)
-        Text(pressure.label)
-            .font(.caption2.weight(.bold))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .foregroundStyle(tint)
-            .background(tint.opacity(0.15), in: Capsule())
-            .accessibilityLabel("Memory pressure \(pressure.label)")
-    }
-}
-
-// MARK: - History sparklines (content layer)
+// MARK: - History sparklines
 
 private struct HistoryCard: View {
     let cpu: [HostSession.Sample]
     let memory: [HostSession.Sample]
-    let memoryTint: Color
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: ArgusTheme.Space.lg) {
             Sparkline(title: "CPU", samples: cpu, tint: ArgusTheme.cpu)
             Divider()
-            Sparkline(title: "Memory", samples: memory, tint: memoryTint)
+            Sparkline(title: "Memory", samples: memory, tint: ArgusTheme.memory)
         }
-        .padding(14)
+        .padding(ArgusTheme.Space.lg)
         .argusContentCard()
     }
 }
 
 /// Rolling line of the last `HostSession.historyCapacity` samples on a fixed 0–100 % scale.
-/// New samples enter from the right so the line scrolls rather than rescaling.
+/// New samples enter from the right so the line scrolls rather than rescaling. Plain
+/// `LineMark` only — no area fills or gradients (TASTE.md §2).
 private struct Sparkline: View {
     let title: String
     let samples: [HostSession.Sample]
@@ -689,7 +593,7 @@ private struct Sparkline: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ArgusTheme.Space.md) {
             HStack(alignment: .firstTextBaseline) {
                 Text(title)
                     .font(.subheadline.weight(.medium))
@@ -700,18 +604,6 @@ private struct Sparkline: View {
                     .foregroundStyle(.secondary)
             }
             Chart(samples) { sample in
-                AreaMark(
-                    x: .value("Sample", sample.id),
-                    y: .value(title, sample.value)
-                )
-                .interpolationMethod(.monotone)
-                .foregroundStyle(
-                    LinearGradient(
-                        colors: [tint.opacity(0.3), tint.opacity(0.02)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
                 LineMark(
                     x: .value("Sample", sample.id),
                     y: .value(title, sample.value)
@@ -734,88 +626,110 @@ private struct Sparkline: View {
                     }
                 }
             }
-            .frame(height: 72)
+            .frame(height: ArgusTheme.Space.xxxl)
             .accessibilityLabel("\(title) usage, last \(samples.count) samples")
         }
     }
 }
 
-// MARK: - Ports (content layer)
+// MARK: - Ports
 
 private struct PortRow: View {
     let entry: PortEntry
     let canStop: Bool
     let isStopping: Bool
-    let onStop: () -> Void
+    /// Whether this row is showing its inline stop confirmation.
+    let isConfirming: Bool
+    let onStopRequested: () -> Void
+    let onStopConfirmed: () -> Void
+    let onStopCancelled: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: ":\(entry.port)")
-                    .font(.subheadline.weight(.semibold).monospaced())
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .foregroundStyle(.tint)
-                    .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                Text(entry.transport.rawValue.uppercased())
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 2)
-            }
-            .frame(minWidth: 68, alignment: .leading)
+        if isConfirming {
+            inlineConfirmation
+        } else {
+            content
+        }
+    }
 
-            VStack(alignment: .leading, spacing: 4) {
+    /// Default row: process name, then port / PID / transport / project as meta. Ports and
+    /// PIDs are monospaced; the project is a neutral hairline tag.
+    private var content: some View {
+        HStack(spacing: ArgusTheme.Space.md) {
+            VStack(alignment: .leading, spacing: ArgusTheme.Space.xs) {
                 Text(entry.processName)
                     .font(.body)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                HStack(spacing: 6) {
+                HStack(spacing: ArgusTheme.Space.sm) {
+                    Text(verbatim: ":\(entry.port)")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
                     Text(verbatim: "PID \(entry.pid)")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                    Text(entry.transport.rawValue)
                         .font(.caption)
-                        .monospacedDigit()
                         .foregroundStyle(.secondary)
                     if let project = entry.project, !project.isEmpty {
-                        Label(project, systemImage: "folder.fill")
-                            .font(.caption2.weight(.semibold))
-                            .lineLimit(1)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .foregroundStyle(.primary)
-                            .background(Color(.tertiarySystemFill), in: Capsule())
-                            .accessibilityLabel("Project \(project)")
+                        ArgusNeutralTag(project)
                     }
                 }
             }
-
             Spacer(minLength: 0)
+            stopControl
+        }
+        .padding(.horizontal, ArgusTheme.Space.lg)
+        .padding(.vertical, ArgusTheme.Space.sm)
+        .frame(minHeight: ArgusTheme.minimumHitTarget)
+    }
 
-            if canStop {
-                if isStopping {
-                    ProgressView()
-                        .controlSize(.small)
-                        .frame(width: ArgusTheme.minimumHitTarget, height: ArgusTheme.minimumHitTarget)
-                        .accessibilityLabel("Stopping \(entry.processName)")
-                } else {
-                    // Destructive, so it only asks: the confirmation dialog does the stopping.
-                    Button(role: .destructive, action: onStop) {
-                        Text("Stop")
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(ArgusTheme.destructive.opacity(0.12), in: Capsule())
-                            .frame(
-                                minWidth: ArgusTheme.minimumHitTarget,
-                                minHeight: ArgusTheme.minimumHitTarget
-                            )
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(ArgusTheme.destructive)
+    /// Inline confirmation (destructive actions confirm inline and name the target) —
+    /// replaces the old modal confirmation dialog for single-process stops.
+    private var inlineConfirmation: some View {
+        HStack(spacing: ArgusTheme.Space.sm) {
+            Text("Stop \(entry.processName) (pid \(entry.pid))?")
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button("Stop", action: onStopConfirmed)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(ArgusTheme.bad)
+                .padding(.horizontal, ArgusTheme.Space.sm)
+                .frame(minHeight: ArgusTheme.minimumHitTarget)
+                .contentShape(.rect)
+            Button("Cancel", action: onStopCancelled)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, ArgusTheme.Space.sm)
+                .frame(minHeight: ArgusTheme.minimumHitTarget)
+                .contentShape(.rect)
+        }
+        .padding(.horizontal, ArgusTheme.Space.lg)
+        .padding(.vertical, ArgusTheme.Space.sm)
+        .frame(minHeight: ArgusTheme.minimumHitTarget)
+    }
+
+    @ViewBuilder
+    private var stopControl: some View {
+        if canStop {
+            if isStopping {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: ArgusTheme.minimumHitTarget, height: ArgusTheme.minimumHitTarget)
+                    .accessibilityLabel("Stopping \(entry.processName)")
+            } else {
+                Button("Stop", action: onStopRequested)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(ArgusTheme.bad)
+                    .padding(.horizontal, ArgusTheme.Space.sm)
+                    .frame(
+                        minWidth: ArgusTheme.minimumHitTarget,
+                        minHeight: ArgusTheme.minimumHitTarget
+                    )
+                    .contentShape(.rect)
                     .accessibilityLabel("Stop \(entry.processName)")
-                }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 6)
     }
 }

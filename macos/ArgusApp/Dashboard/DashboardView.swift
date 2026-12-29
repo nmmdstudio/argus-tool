@@ -4,100 +4,78 @@ import Charts
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 
-/// The 1200×800 main dashboard window styled for macOS Tahoe (Liquid Glass chrome,
-/// clean content cards) with live + SQLite history charts, Homebrew updates,
-/// CSV/JSON export, Tier 1 Host Mode QR pairing, and Settings.
+/// The 1200×800 main dashboard (SYSTEM.md §3.1): grouped native sidebar,
+/// status line, six metrics, needs-attention, hairline tables, LineMark-only
+/// charts, Homebrew updates, export-v1 CSV/JSON export, Tier 1 Host Mode
+/// pairing, alerts, settings, and the ⌘K command palette.
 struct DashboardView: View {
-    enum Section: String, CaseIterable, Identifiable {
+    enum SidebarSection: String, CaseIterable, Identifiable {
         case overview = "Overview"
         case hardware = "Hardware"
-        case benchmarks = "Benchmarks"
         case ports = "Ports"
+        case benchmarks = "Benchmarks"
         case updates = "Updates"
-        case fleet = "Fleet"
+        case localAI = "Local AI"
+        case devices = "Devices"
         case remote = "Remote / Host"
+        case alerts = "Alerts"
         case settings = "Settings"
 
         var id: String { rawValue }
+
+        var group: String {
+            switch self {
+            case .overview, .hardware, .ports, .benchmarks, .updates: "Machine"
+            case .localAI: "AI"
+            case .devices, .remote: "Fleet"
+            case .alerts, .settings: "Me"
+            }
+        }
+
         var symbol: String {
             switch self {
             case .overview: "chart.xyaxis.line"
             case .hardware: "cpu"
+            case .ports: "network"
             case .benchmarks: "chart.bar.xaxis"
-            case .ports: "network.badge.shield.half.filled"
             case .updates: "arrow.triangle.2.circlepath"
-            case .fleet: "server.rack"
-            case .remote: "iphone.radiowaves.left.and.right"
+            case .localAI: "brain"
+            case .devices: "server.rack"
+            case .remote: "antenna.radiowaves.left.and.right"
+            case .alerts: "bell"
             case .settings: "gearshape"
             }
         }
     }
 
     @Bindable var runtime: AppRuntime
-    @State private var selection: Section = .overview
+    @State private var selection: SidebarSection = .overview
     @State private var portQuery: String = ""
     @State private var copiedJSON: Bool = false
     @State private var copiedUpgradeCmd: Bool = false
 
     var body: some View {
         NavigationSplitView {
-            List(Section.allCases, selection: $selection) { section in
-                HStack {
-                    Label(section.rawValue, systemImage: section.symbol)
-                    if section == .updates && !runtime.outdatedPackages.isEmpty {
-                        Spacer()
-                        Text("\(runtime.outdatedPackages.count)")
-                            .font(.caption2.monospacedDigit().weight(.semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .background(.orange.opacity(0.22), in: Capsule())
-                    }
-                }
-                .tag(section)
-            }
-            .navigationSplitViewColumnWidth(min: 190, ideal: 220)
-            .navigationTitle("Argus")
+            sidebar
+                .navigationSplitViewColumnWidth(min: 184, ideal: 200)
+                .navigationTitle("Argus")
         } detail: {
-            ZStack {
-                ArgusMacAmbientBackground()
-
-                Group {
-                    switch selection {
-                    case .overview:
-                        overviewContent
-                    case .hardware:
-                        hardwareContent
-                    case .benchmarks:
-                        BenchmarksView(runtime: runtime)
-                    case .ports:
-                        portsContent
-                    case .updates:
-                        updatesContent
-                    case .fleet:
-                        FleetDashboardView()
-                    case .remote:
-                        remoteContent
-                    case .settings:
-                        SettingsContentView(runtime: runtime)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            }
+            detailContent
         }
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 Menu {
-                    Button("Export Raw CSV (1h)") {
+                    Button("Export Raw CSV (1 h)") {
                         runtime.exportMetrics(tier: .raw, format: .csv, window: .oneHour)
                     }
-                    Button("Export Raw JSON (1h)") {
+                    Button("Export Raw JSON (1 h)") {
                         runtime.exportMetrics(tier: .raw, format: .json, window: .oneHour)
                     }
                     Divider()
-                    Button("Export 24h CSV") {
+                    Button("Export 24 h CSV") {
                         runtime.exportMetrics(tier: .oneMinute, format: .csv, window: .twentyFourHours)
                     }
-                    Button("Export 24h JSON (export-v1)") {
+                    Button("Export 24 h JSON (export-v1)") {
                         runtime.exportMetrics(tier: .oneMinute, format: .json, window: .twentyFourHours)
                     }
                 } label: {
@@ -105,179 +83,323 @@ struct DashboardView: View {
                 }
             }
         }
-        .alert(
-            "Stop System Process?",
-            isPresented: Binding(
-                get: { runtime.pendingSystemStop != nil },
-                set: { if !$0 { runtime.pendingSystemStop = nil } }
-            ),
-            presenting: runtime.pendingSystemStop
-        ) { entry in
-            Button("Stop \(entry.processName)", role: .destructive) {
-                runtime.stopPort(entry, confirmedSystem: true)
+        .sheet(isPresented: $runtime.isCommandPalettePresented) {
+            CommandPaletteView(runtime: runtime) { section in
+                selection = section
             }
-            Button("Cancel", role: .cancel) {
-                runtime.pendingSystemStop = nil
-            }
-        } message: { entry in
-            Text("\(entry.processName) (PID \(entry.pid), port \(entry.port)) looks like a system or desktop process. Send SIGTERM anyway?")
         }
     }
 
-    // MARK: - Overview
+    // MARK: - Sidebar (grouped, native List)
+
+    private var sidebar: some View {
+        List(selection: $selection) {
+            ForEach(groupedSections, id: \.name) { group in
+                Section {
+                    ForEach(group.sections) { section in
+                        HStack(spacing: ArgusTheme.Space.sm) {
+                            Label(section.rawValue, systemImage: section.symbol)
+                            if section == .updates, !runtime.outdatedPackages.isEmpty {
+                                Spacer()
+                                Text("\(runtime.outdatedPackages.count)")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .tag(section)
+                    }
+                } header: {
+                    Text(group.name)
+                }
+            }
+        }
+    }
+
+    private struct SidebarGroup {
+        let name: String
+        let sections: [SidebarSection]
+    }
+
+    private var groupedSections: [SidebarGroup] {
+        var order: [String] = []
+        var groups: [String: [SidebarSection]] = [:]
+        for section in SidebarSection.allCases {
+            if groups[section.group] == nil {
+                order.append(section.group)
+                groups[section.group] = []
+            }
+            groups[section.group]?.append(section)
+        }
+        return order.compactMap { name in
+            groups[name].map { SidebarGroup(name: name, sections: $0) }
+        }
+    }
+
+    // MARK: - Detail
+
+    @ViewBuilder
+    private var detailContent: some View {
+        switch selection {
+        case .overview: overviewContent
+        case .hardware: hardwareContent
+        case .ports: portsContent
+        case .benchmarks: BenchmarksView(runtime: runtime)
+        case .updates: updatesContent
+        case .localAI: localAIContent
+        case .devices: FleetDashboardView()
+        case .remote: remoteContent
+        case .alerts: alertsContent
+        case .settings: SettingsContentView(runtime: runtime)
+        }
+    }
+
+    // MARK: Overview
 
     private var overviewContent: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack(spacing: 12) {
-                    ArgusGlassContainer(spacing: 6) {
-                        HStack(spacing: 4) {
-                            ForEach(AppRuntime.RangeOption.allCases) { option in
-                                Button(option.rawValue) {
-                                    runtime.selectRange(option)
-                                }
-                                .buttonStyle(.plain)
-                                .font(.caption.weight(runtime.selectedRange == option ? .semibold : .medium))
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 6)
-                                .argusGlassSurface(
-                                    in: Capsule(),
-                                    tint: runtime.selectedRange == option ? ArgusPalette.cpu : nil,
-                                    interactive: true
-                                )
-                            }
+            VStack(alignment: .leading, spacing: ArgusTheme.Space.lg) {
+                statusLine
+
+                HStack(spacing: ArgusTheme.Space.md) {
+                    Picker(
+                        "Range",
+                        selection: Binding(
+                            get: { runtime.selectedRange },
+                            set: { runtime.selectRange($0) }
+                        )
+                    ) {
+                        ForEach(AppRuntime.RangeOption.allCases) { option in
+                            Text(option.rawValue).tag(option)
                         }
                     }
+                    .pickerStyle(.segmented)
+                    .frame(width: 300)
 
                     Spacer()
 
                     if runtime.isHostModeEnabled {
-                        Label(
-                            runtime.connectedViewers > 0 ? "\(runtime.connectedViewers) viewer live" : "Host ready",
-                            systemImage: "dot.radiowaves.left.and.right"
-                        )
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.green)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .argusGlassSurface(in: Capsule(), tint: .green)
+                        HStack(spacing: ArgusTheme.Space.xs) {
+                            Rectangle()
+                                .fill(ArgusTheme.ok)
+                                .frame(width: 6, height: 6)
+                            Text(
+                                runtime.connectedViewers > 0
+                                    ? "Host · \(runtime.connectedViewers) viewer"
+                                    : "Host ready"
+                            )
+                        }
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
                     }
                 }
 
-                if let msg = runtime.lastActionMessage {
-                    Text(msg)
+                if let message = runtime.lastActionMessage {
+                    Text(message)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
 
-                HStack(spacing: 14) {
-                    SummaryTile(
-                        title: "CPU Usage",
-                        value: runtime.latestSnapshot.map { String(format: "%.1f%%", $0.cpu.usagePercent) } ?? "—",
-                        detail: "System total",
-                        symbol: "cpu",
-                        tint: ArgusPalette.cpu
-                    )
-                    SummaryTile(
-                        title: "Memory",
-                        value: runtime.latestSnapshot.map { TelemetryFormat.gigabytes($0.memory.usedBytes) } ?? "—",
-                        detail: runtime.latestSnapshot.map {
-                            "of \(TelemetryFormat.gigabytes($0.memory.totalBytes)) · \($0.memory.pressure.rawValue)"
-                        } ?? "Waiting for sample",
-                        symbol: "memorychip",
-                        tint: ArgusPalette.memoryPressure(runtime.latestSnapshot?.memory.pressure)
-                    )
-                    SummaryTile(
-                        title: "Network",
-                        value: runtime.latestSnapshot.map { "↓ \(TelemetryFormat.bytesPerSecond($0.network.bytesPerSecondIn))" } ?? "—",
-                        detail: runtime.latestSnapshot.map { "↑ \(TelemetryFormat.bytesPerSecond($0.network.bytesPerSecondOut))" } ?? "—",
-                        symbol: "arrow.up.arrow.down",
-                        tint: ArgusPalette.netDownload
-                    )
-                    SummaryTile(
-                        title: "Listening Ports",
-                        value: "\(runtime.ports.count)",
-                        detail: runtime.isHostModeEnabled ? "Host Mode active" : "Host Mode off",
-                        symbol: "dot.radiowaves.left.and.right",
-                        tint: runtime.isHostModeEnabled ? .green : .secondary
-                    )
-                }
+                metricsPanel
+
+                needsAttentionPanel
 
                 if runtime.selectedRange == .live {
                     liveCharts
                 } else {
                     historicalCharts
                 }
+
+                listeningPreview
             }
-            .padding(24)
+            .padding(ArgusTheme.Space.xl)
         }
         .argusSoftScrollEdge()
         .navigationTitle("Overview")
     }
 
+    /// SYSTEM.md §3.1: host name · route · uptime · last sample time.
+    private var statusLine: some View {
+        HStack(spacing: ArgusTheme.Space.md) {
+            Text(runtime.hostName)
+                .font(.callout.weight(.medium))
+            if runtime.isHostModeEnabled {
+                ArgusNeutralTag(text: "LAN")
+            } else {
+                Text("Host off")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+            Text(TelemetryFormat.uptime(from: runtime.startedAt))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.tertiary)
+            if let snapshot = runtime.latestSnapshot {
+                Text("Sample \(TelemetryFormat.relativeTime(from: snapshot.timestamp))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.tertiary)
+            }
+            Spacer()
+        }
+    }
+
+    private var metricsPanel: some View {
+        ArgusPanel(padding: runtime.dataDensity.panelPadding) {
+            LazyVGrid(
+                columns: Array(
+                    repeating: GridItem(.flexible(), spacing: ArgusTheme.Space.lg, alignment: .top),
+                    count: 3
+                ),
+                spacing: ArgusTheme.Space.lg
+            ) {
+                ArgusMetric(
+                    label: "CPU",
+                    value: runtime.latestSnapshot.map { String(format: "%.1f", $0.cpu.usagePercent) } ?? "—",
+                    unit: "%",
+                    hue: ArgusTheme.cpu,
+                    series: runtime.history.suffix(60).map(\.cpu.usagePercent)
+                )
+                ArgusMetric(
+                    label: "Memory",
+                    value: runtime.latestSnapshot.map { String(format: "%.0f", TelemetryFormat.memoryPercent($0.memory)) } ?? "—",
+                    unit: "%",
+                    detail: runtime.latestSnapshot.map {
+                        "\(TelemetryFormat.gigabytes($0.memory.usedBytes)) of \(TelemetryFormat.gigabytes($0.memory.totalBytes))"
+                    },
+                    hue: ArgusTheme.memory,
+                    series: runtime.history.suffix(60).map { TelemetryFormat.memoryPercent($0.memory) }
+                )
+                ArgusMetric(
+                    label: "GPU",
+                    value: runtime.latestSnapshot?.gpu.map { String(format: "%.1f", $0.usagePercent) } ?? "—",
+                    unit: "%",
+                    hue: ArgusTheme.gpu,
+                    series: runtime.history.suffix(60).compactMap(\.gpu?.usagePercent)
+                )
+                ArgusMetric(
+                    label: "Network",
+                    value: runtime.latestSnapshot.map { String(format: "%.1f", Double($0.network.bytesPerSecondIn) / 1_048_576) } ?? "—",
+                    unit: "MB/s",
+                    detail: runtime.latestSnapshot.map { "↑ \(TelemetryFormat.bytesPerSecond($0.network.bytesPerSecondOut))" },
+                    hue: ArgusTheme.network,
+                    series: runtime.history.suffix(60).map { Double($0.network.bytesPerSecondIn) }
+                )
+                ArgusMetric(
+                    label: "Temp",
+                    value: runtime.latestSnapshot?.thermal.map { String(format: "%.1f", $0.celsius) } ?? "—",
+                    unit: "°C",
+                    detail: runtime.latestSnapshot?.thermal?.sensor,
+                    hue: ArgusTheme.temperature,
+                    series: runtime.history.suffix(60).compactMap(\.thermal?.celsius)
+                )
+                ArgusMetric(
+                    label: "AI",
+                    value: "—",
+                    unit: "tok/s",
+                    detail: "Milestone 9"
+                )
+            }
+        }
+    }
+
+    private var needsAttentionPanel: some View {
+        ArgusPanel(padding: runtime.dataDensity.panelPadding) {
+            VStack(alignment: .leading, spacing: ArgusTheme.Space.xs) {
+                Text("Needs attention")
+                    .font(.subheadline.weight(.semibold))
+                if runtime.needsAttentionItems.isEmpty {
+                    Text("Nothing needs you.")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                } else {
+                    ForEach(Array(runtime.needsAttentionItems.prefix(3).enumerated()), id: \.offset) { _, item in
+                        HStack(alignment: .top, spacing: ArgusTheme.Space.xs) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.caption2)
+                                .foregroundStyle(ArgusTheme.warn)
+                            Text(item)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    // MARK: Charts (LineMark only; solid vs dashed, no area fills)
+
     @ViewBuilder
     private var liveCharts: some View {
         let series = Array(runtime.history.suffix(120))
-        ChartCard(title: "CPU & Memory Utilization (%) — Live") {
+        ChartPanel(title: "CPU & Memory (%) — Live") {
+            ChartPanelLegend(entries: [
+                ("CPU", .primary, false),
+                ("Memory", .secondary, true),
+            ])
             Chart {
-                ForEach(Array(series.enumerated()), id: \.offset) { idx, snap in
+                ForEach(Array(series.enumerated()), id: \.offset) { index, snapshot in
                     LineMark(
-                        x: .value("Time", idx),
-                        y: .value("CPU %", snap.cpu.usagePercent),
+                        x: .value("Time", index),
+                        y: .value("CPU %", snapshot.cpu.usagePercent),
                         series: .value("Metric", "CPU")
                     )
-                    .foregroundStyle(ArgusPalette.cpu)
-                    .lineStyle(StrokeStyle(lineWidth: 2))
+                    .foregroundStyle(.primary)
+                    .lineStyle(StrokeStyle(lineWidth: 1.5))
 
                     LineMark(
-                        x: .value("Time", idx),
-                        y: .value("Memory %", TelemetryFormat.memoryPercent(snap.memory)),
+                        x: .value("Time", index),
+                        y: .value("Memory %", TelemetryFormat.memoryPercent(snapshot.memory)),
                         series: .value("Metric", "Memory")
                     )
-                    .foregroundStyle(ArgusPalette.memoryWarning)
-                    .lineStyle(StrokeStyle(lineWidth: 2))
+                    .foregroundStyle(.secondary)
+                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
                 }
             }
             .chartYScale(domain: 0...100)
             .chartXAxis(.hidden)
-            .chartLegend(position: .top)
-            .frame(height: 220)
+            .chartYAxis {
+                AxisMarks(values: [0.0, 50.0, 100.0])
+            }
+            .frame(height: 200)
         }
 
-        ChartCard(title: "Network Throughput (bytes/sec) — Live") {
+        ChartPanel(title: "Network Throughput — Live") {
+            ChartPanelLegend(entries: [
+                ("Download", ArgusTheme.network, false),
+                ("Upload", ArgusTheme.network, true),
+            ])
             Chart {
-                ForEach(Array(series.enumerated()), id: \.offset) { idx, snap in
-                    AreaMark(
-                        x: .value("Time", idx),
-                        y: .value("Download", snap.network.bytesPerSecondIn),
-                        series: .value("Direction", "Download")
-                    )
-                    .foregroundStyle(ArgusPalette.netDownload.opacity(0.18))
+                ForEach(Array(series.enumerated()), id: \.offset) { index, snapshot in
                     LineMark(
-                        x: .value("Time", idx),
-                        y: .value("Download", snap.network.bytesPerSecondIn),
+                        x: .value("Time", index),
+                        y: .value("Download", snapshot.network.bytesPerSecondIn),
                         series: .value("Direction", "Download")
                     )
-                    .foregroundStyle(ArgusPalette.netDownload)
+                    .foregroundStyle(ArgusTheme.network)
+                    .lineStyle(StrokeStyle(lineWidth: 1.5))
 
                     LineMark(
-                        x: .value("Time", idx),
-                        y: .value("Upload", snap.network.bytesPerSecondOut),
+                        x: .value("Time", index),
+                        y: .value("Upload", snapshot.network.bytesPerSecondOut),
                         series: .value("Direction", "Upload")
                     )
-                    .foregroundStyle(ArgusPalette.netUpload)
+                    .foregroundStyle(ArgusTheme.network)
+                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
                 }
             }
             .chartXAxis(.hidden)
-            .chartLegend(position: .top)
-            .frame(height: 180)
+            .chartYAxis {
+                AxisMarks(position: .leading, values: .automatic(desiredCount: 3))
+            }
+            .frame(height: 160)
         }
     }
 
     @ViewBuilder
     private var historicalCharts: some View {
         if runtime.historyPoints.isEmpty {
-            ArgusContentCard(padding: 36) {
+            ArgusPanel(padding: ArgusTheme.Space.xxl) {
                 ContentUnavailableView(
                     "Collecting History",
                     systemImage: "clock.arrow.circlepath",
@@ -286,17 +408,19 @@ struct DashboardView: View {
             }
         } else {
             if let trend = runtime.trendSummary {
-                ArgusContentCard(padding: 14) {
-                    HStack(spacing: 18) {
-                        Label("Trend (\(trend.windowLabel))", systemImage: "chart.line.uptrend.xyaxis")
+                ArgusPanel(padding: runtime.dataDensity.panelPadding) {
+                    HStack(spacing: ArgusTheme.Space.lg) {
+                        Text("Trend (\(trend.windowLabel))")
                             .font(.subheadline.weight(.semibold))
-                        Text("CPU Avg \(String(format: "%.1f%%", trend.cpuAvg))")
+                        Text("CPU avg \(String(format: "%.1f%%", trend.cpuAvg))")
                             .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
                         Text("Peak \(String(format: "%.1f%%", trend.cpuMax))")
                             .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
                         Text(String(format: "Slope %+.2f%%/hr", trend.cpuSlopePerHour))
-                            .font(.caption.monospacedDigit().weight(.medium))
-                            .foregroundStyle(trend.cpuSlopePerHour > 0.5 ? .orange : (trend.cpuSlopePerHour < -0.5 ? .green : .secondary))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(trend.cpuSlopePerHour > 0.5 ? ArgusTheme.warn : (trend.cpuSlopePerHour < -0.5 ? ArgusTheme.ok : .secondary))
                         Spacer()
                         Text("Peak RAM \(TelemetryFormat.gigabytes(trend.memoryPeakBytes))")
                             .font(.caption.monospacedDigit())
@@ -304,7 +428,11 @@ struct DashboardView: View {
                     }
                 }
             }
-            ChartCard(title: "CPU & Memory Utilization (%) — \(runtime.selectedRange.rawValue)") {
+            ChartPanel(title: "CPU & Memory (%) — \(runtime.selectedRange.rawValue)") {
+                ChartPanelLegend(entries: [
+                    ("CPU avg", .primary, false),
+                    ("Memory avg", .secondary, true),
+                ])
                 Chart(runtime.historyPoints) { point in
                     let memPct = point.memoryTotalBytes > 0
                         ? Double(point.memoryUsedAvg) / Double(point.memoryTotalBytes) * 100.0
@@ -312,110 +440,190 @@ struct DashboardView: View {
                     LineMark(
                         x: .value("Time", point.timestamp),
                         y: .value("CPU Avg %", point.cpuAvg),
-                        series: .value("Metric", "CPU Avg")
+                        series: .value("Metric", "CPU avg")
                     )
-                    .foregroundStyle(ArgusPalette.cpu)
-                    .lineStyle(StrokeStyle(lineWidth: 2))
-
-                    LineMark(
-                        x: .value("Time", point.timestamp),
-                        y: .value("CPU Max %", point.cpuMax),
-                        series: .value("Metric", "CPU Max")
-                    )
-                    .foregroundStyle(ArgusPalette.cpu.opacity(0.45))
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    .foregroundStyle(.primary)
+                    .lineStyle(StrokeStyle(lineWidth: 1.5))
 
                     LineMark(
                         x: .value("Time", point.timestamp),
                         y: .value("Memory Avg %", memPct),
-                        series: .value("Metric", "Memory Avg")
+                        series: .value("Metric", "Memory avg")
                     )
-                    .foregroundStyle(ArgusPalette.memoryWarning)
-                    .lineStyle(StrokeStyle(lineWidth: 2))
+                    .foregroundStyle(.secondary)
+                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
                 }
                 .chartYScale(domain: 0...100)
-                .chartLegend(position: .top)
-                .frame(height: 220)
+                .chartYAxis {
+                    AxisMarks(values: [0.0, 50.0, 100.0])
+                }
+                .frame(height: 200)
             }
 
-            ChartCard(title: "Network Throughput (bytes/sec) — \(runtime.selectedRange.rawValue)") {
+            ChartPanel(title: "Network Throughput — \(runtime.selectedRange.rawValue)") {
+                ChartPanelLegend(entries: [
+                    ("Download", ArgusTheme.network, false),
+                    ("Upload", ArgusTheme.network, true),
+                ])
                 Chart(runtime.historyPoints) { point in
                     LineMark(
                         x: .value("Time", point.timestamp),
                         y: .value("Download", point.netInAvg),
                         series: .value("Direction", "Download")
                     )
-                    .foregroundStyle(ArgusPalette.netDownload)
+                    .foregroundStyle(ArgusTheme.network)
+                    .lineStyle(StrokeStyle(lineWidth: 1.5))
 
                     LineMark(
                         x: .value("Time", point.timestamp),
                         y: .value("Upload", point.netOutAvg),
                         series: .value("Direction", "Upload")
                     )
-                    .foregroundStyle(ArgusPalette.netUpload)
+                    .foregroundStyle(ArgusTheme.network)
+                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
                 }
-                .chartLegend(position: .top)
-                .frame(height: 180)
+                .chartYAxis {
+                    AxisMarks(position: .leading, values: .automatic(desiredCount: 3))
+                }
+                .frame(height: 160)
             }
         }
     }
 
-    // MARK: - Hardware
+    private var listeningPreview: some View {
+        ArgusPanel(padding: runtime.dataDensity.panelPadding) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: ArgusTheme.Space.xs) {
+                    Text("Listening Ports")
+                        .font(.subheadline.weight(.semibold))
+                    Text("\(min(runtime.ports.count, 4)) of \(runtime.ports.count)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                    Spacer()
+                    Button("Show All") {
+                        selection = .ports
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption)
+                    .controlSize(.small)
+                }
+                .padding(.bottom, ArgusTheme.Space.xs)
+
+                if runtime.ports.isEmpty {
+                    Text("No listening sockets detected.")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .padding(.vertical, ArgusTheme.Space.md)
+                } else {
+                    ForEach(Array(runtime.ports.prefix(4).enumerated()), id: \.element.id) { index, entry in
+                        if index > 0 {
+                            Divider()
+                        }
+                        HStack(spacing: ArgusTheme.Space.sm) {
+                            Text(verbatim: ":\(entry.port)")
+                                .font(.callout.monospaced().weight(.medium))
+                                .frame(width: 64, alignment: .leading)
+                            Text(entry.project ?? entry.processName)
+                                .font(.caption.weight(.medium))
+                            Text(entry.processName)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            ArgusNeutralTag(text: entry.transport == .tcp ? "TCP" : "UDP")
+                        }
+                        .padding(.vertical, ArgusTheme.Space.xs)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Hardware
 
     private var hardwareContent: some View {
         ScrollView {
             let snap = runtime.latestSnapshot
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 14)], spacing: 14) {
-                SummaryTile(
-                    title: "CPU",
-                    value: snap.map { String(format: "%.1f%%", $0.cpu.usagePercent) } ?? "—",
-                    detail: "Mach HOST_CPU_LOAD_INFO",
-                    symbol: "cpu",
-                    tint: ArgusPalette.cpu
-                )
-                SummaryTile(
-                    title: "Memory",
-                    value: snap.map { "\(TelemetryFormat.gigabytes($0.memory.usedBytes)) / \(TelemetryFormat.gigabytes($0.memory.totalBytes))" } ?? "—",
-                    detail: "Pressure: \(snap?.memory.pressure.rawValue ?? "—")",
-                    symbol: "memorychip",
-                    tint: ArgusPalette.memoryPressure(snap?.memory.pressure)
-                )
-                SummaryTile(
-                    title: "GPU",
-                    value: snap?.gpu.map { String(format: "%.1f%%", $0.usagePercent) } ?? "Unavailable",
-                    detail: "User-space IOAccelerator",
-                    symbol: "display",
-                    tint: ArgusPalette.gpu
-                )
-                SummaryTile(
-                    title: "NPU (ANE)",
-                    value: snap?.npu.map { String(format: "%.1f%%", $0.usagePercent) } ?? "Unavailable",
-                    detail: "Planned via helper/IOReport",
-                    symbol: "brain",
-                    tint: ArgusPalette.npu
-                )
-                SummaryTile(
-                    title: "Thermal",
-                    value: snap?.thermal.map { String(format: "%.1f °C", $0.celsius) } ?? "Unavailable",
-                    detail: snap?.thermal?.sensor ?? "IOHIDEventSystem",
-                    symbol: "thermometer.medium",
-                    tint: ArgusPalette.thermal
-                )
-                SummaryTile(
-                    title: "Display Brightness",
-                    value: snap?.brightness.map { String(format: "%.0f%%", $0.level * 100) } ?? "Unavailable",
-                    detail: "Primary display",
-                    symbol: "sun.max",
-                    tint: ArgusPalette.brightness
-                )
+            let recent = Array(runtime.history.suffix(60))
+            ArgusPanel(padding: runtime.dataDensity.panelPadding) {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 220), spacing: ArgusTheme.Space.md)],
+                    spacing: ArgusTheme.Space.md
+                ) {
+                    ArgusMetric(
+                        label: "CPU",
+                        value: snap.map { String(format: "%.1f", $0.cpu.usagePercent) } ?? "—",
+                        unit: "%",
+                        detail: "Mach host statistics",
+                        hue: ArgusTheme.cpu,
+                        series: recent.map(\.cpu.usagePercent)
+                    )
+                    ArgusMetric(
+                        label: "Memory",
+                        value: snap.map { "\(TelemetryFormat.gigabytes($0.memory.usedBytes)) of \(TelemetryFormat.gigabytes($0.memory.totalBytes))" } ?? "—",
+                        detail: "Pressure: \(snap?.memory.pressure.rawValue ?? "—")",
+                        hue: ArgusTheme.memory,
+                        series: recent.map { TelemetryFormat.memoryPercent($0.memory) },
+                        valueState: memoryState(snap?.memory.pressure)
+                    )
+                    ArgusMetric(
+                        label: "GPU",
+                        value: snap?.gpu.map { String(format: "%.1f", $0.usagePercent) } ?? "—",
+                        unit: "%",
+                        detail: "User-space IOAccelerator",
+                        hue: ArgusTheme.gpu,
+                        series: recent.compactMap(\.gpu?.usagePercent)
+                    )
+                    ArgusMetric(
+                        label: "NPU (ANE)",
+                        value: snap?.npu.map { String(format: "%.1f", $0.usagePercent) } ?? "—",
+                        unit: "%",
+                        detail: "Planned via helper / IOReport"
+                    )
+                    ArgusMetric(
+                        label: "Thermal",
+                        value: snap?.thermal.map { String(format: "%.1f", $0.celsius) } ?? "—",
+                        unit: "°C",
+                        detail: snap?.thermal?.sensor,
+                        hue: ArgusTheme.temperature,
+                        series: recent.compactMap(\.thermal?.celsius)
+                    )
+                    ArgusMetric(
+                        label: "Display brightness",
+                        value: snap?.brightness.map { String(format: "%.0f", $0.level * 100) } ?? "—",
+                        unit: "%",
+                        detail: "Primary display"
+                    )
+                }
             }
-            .padding(24)
+            .padding(ArgusTheme.Space.xl)
         }
         .argusSoftScrollEdge()
         .navigationTitle("Hardware")
     }
 
-    // MARK: - Ports
+    private func memoryState(_ pressure: MemoryMetrics.Pressure?) -> ArgusTheme.ValueState {
+        switch pressure {
+        case .critical: .bad
+        case .warning: .warn
+        default: .normal
+        }
+    }
+
+    // MARK: Local AI (M9 placeholder — clean empty state, no illustration)
+
+    private var localAIContent: some View {
+        ArgusPanel(padding: ArgusTheme.Space.xl) {
+            Text("Local AI engine telemetry arrives in Milestone 9.")
+                .font(.callout)
+                .foregroundStyle(.tertiary)
+                .frame(maxWidth: .infinity, minHeight: 240)
+        }
+        .padding(ArgusTheme.Space.xl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .navigationTitle("Local AI")
+    }
+
+    // MARK: Ports
 
     private var filteredPorts: [PortEntry] {
         let query = portQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -429,61 +637,57 @@ struct DashboardView: View {
     }
 
     private var portsContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let message = runtime.lastActionMessage {
-                Text(message)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 10)
-            }
-
-            List(filteredPorts) { entry in
-                HStack(spacing: 12) {
-                    Text(":\(entry.port)")
-                        .font(.body.monospacedDigit().weight(.semibold))
-                        .frame(width: 72, alignment: .leading)
-
-                    Text(entry.transport.rawValue.uppercased())
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(.quaternary, in: Capsule())
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.project ?? entry.processName)
-                            .font(.body.weight(.medium))
-                        Text(entry.processName)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Spacer()
-
-                    Text("PID \(entry.pid)")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-
-                    Button("Stop", role: .destructive) {
-                        runtime.stopPort(entry)
-                    }
-                    .controlSize(.small)
-                }
-                .padding(.vertical, 2)
-            }
-            .scrollContentBackground(.hidden)
-            .searchable(text: $portQuery, prompt: "Filter by port, process, or project")
+        List(filteredPorts) { entry in
+            portRow(entry)
         }
+        .listStyle(.plain)
+        .searchable(text: $portQuery, prompt: "Filter by port, process, or project")
         .navigationTitle("Ports")
     }
 
-    // MARK: - Updates (Homebrew)
+    private func portRow(_ entry: PortEntry) -> some View {
+        HStack(spacing: ArgusTheme.Space.md) {
+            Text(verbatim: ":\(entry.port)")
+                .font(.body.monospaced().weight(.medium))
+                .frame(width: 72, alignment: .leading)
+            ArgusNeutralTag(text: entry.transport == .tcp ? "TCP" : "UDP")
+            VStack(alignment: .leading, spacing: ArgusTheme.Space.xs) {
+                Text(entry.project ?? entry.processName)
+                    .font(.body.weight(.medium))
+                Text(entry.processName)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(verbatim: "pid \(entry.pid)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            if runtime.inlineConfirmStopPID == entry.pid {
+                ArgusInlineConfirm(
+                    name: entry.processName,
+                    pid: entry.pid,
+                    onStop: { runtime.stopPort(entry, confirmedSystem: true) },
+                    onCancel: { runtime.inlineConfirmStopPID = nil }
+                )
+            } else {
+                Button("Stop") {
+                    runtime.inlineConfirmStopPID = entry.pid
+                }
+                .foregroundStyle(ArgusTheme.bad)
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.vertical, ArgusTheme.Space.xs)
+        .frame(minHeight: runtime.dataDensity.rowHeight)
+    }
+
+    // MARK: Updates (Homebrew)
 
     private var updatesContent: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: ArgusTheme.Space.lg) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: ArgusTheme.Space.xs) {
                         Text("Homebrew Outdated Packages")
                             .font(.headline)
                         if let checked = runtime.lastUpdatesCheck {
@@ -499,148 +703,209 @@ struct DashboardView: View {
 
                     Spacer()
 
-                    ArgusGlassContainer(spacing: 8) {
-                        HStack(spacing: 8) {
-                            if !runtime.outdatedPackages.isEmpty {
-                                Button {
-                                    let names = runtime.outdatedPackages.map(\.name).joined(separator: " ")
-                                    NSPasteboard.general.clearContents()
-                                    NSPasteboard.general.setString("brew upgrade \(names)", forType: .string)
-                                    copiedUpgradeCmd = true
-                                    Task {
-                                        try? await Task.sleep(for: .seconds(2))
-                                        copiedUpgradeCmd = false
-                                    }
-                                } label: {
-                                    Label(copiedUpgradeCmd ? "Copied" : "Copy Upgrade Cmd", systemImage: copiedUpgradeCmd ? "checkmark" : "doc.on.doc")
-                                }
-                                .argusGlassButtonStyle(prominent: false)
-                            }
-
+                    HStack(spacing: ArgusTheme.Space.sm) {
+                        if !runtime.outdatedPackages.isEmpty {
                             Button {
-                                runtime.refreshOutdatedPackages()
-                            } label: {
-                                if runtime.isCheckingUpdates {
-                                    ProgressView().controlSize(.small)
-                                } else {
-                                    Label("Check Updates", systemImage: "arrow.clockwise")
+                                let names = runtime.outdatedPackages.map(\.name).joined(separator: " ")
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString("brew upgrade \(names)", forType: .string)
+                                copiedUpgradeCmd = true
+                                Task {
+                                    try? await Task.sleep(for: .seconds(2))
+                                    copiedUpgradeCmd = false
                                 }
+                            } label: {
+                                Label(
+                                    copiedUpgradeCmd ? "Copied" : "Copy Upgrade Command",
+                                    systemImage: copiedUpgradeCmd ? "checkmark" : "doc.on.doc"
+                                )
                             }
-                            .argusGlassButtonStyle(prominent: true)
-                            .disabled(runtime.isCheckingUpdates)
+                            .controlSize(.small)
                         }
+                        Button {
+                            runtime.refreshOutdatedPackages()
+                        } label: {
+                            if runtime.isCheckingUpdates {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Label("Check Updates", systemImage: "arrow.clockwise")
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(runtime.isCheckingUpdates)
                     }
                 }
 
                 if let error = runtime.updatesError {
-                    ArgusContentCard {
+                    ArgusPanel(padding: ArgusTheme.Space.md) {
                         Label(error, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(ArgusTheme.warn)
                             .font(.callout)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
 
-                if runtime.outdatedPackages.isEmpty && !runtime.isCheckingUpdates {
-                    ArgusContentCard(padding: 36) {
-                        ContentUnavailableView(
-                            runtime.lastUpdatesCheck == nil ? "Not Checked Yet" : "All Up to Date",
-                            systemImage: runtime.lastUpdatesCheck == nil ? "shippingbox" : "checkmark.circle",
-                            description: Text(
-                                runtime.lastUpdatesCheck == nil
-                                    ? "Click Check Updates to scan your local Homebrew installation."
-                                    : "No outdated formulae or casks found."
-                            )
-                        )
-                    }
-                } else {
-                    LazyVStack(spacing: 8) {
-                        ForEach(runtime.outdatedPackages) { pkg in
-                            ArgusContentCard(padding: 12) {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        HStack(spacing: 6) {
-                                            Text(pkg.name)
-                                                .font(.body.weight(.semibold))
-                                            Text(pkg.isCask ? "CASK" : "FORMULA")
-                                                .font(.caption2.weight(.semibold))
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 1)
-                                                .background((pkg.isCask ? Color.purple : Color.blue).opacity(0.16), in: Capsule())
-                                        }
-                                        Text("\(pkg.installedVersion)  →  \(pkg.currentVersion)")
-                                            .font(.caption.monospacedDigit())
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                }
-                            }
-                        }
-                    }
-                }
+                updatesPanel
             }
-            .padding(24)
+            .padding(ArgusTheme.Space.xl)
         }
         .argusSoftScrollEdge()
         .navigationTitle("Updates")
     }
 
-    // MARK: - Remote / Host Mode
+    @ViewBuilder
+    private var updatesPanel: some View {
+        ArgusPanel(padding: runtime.dataDensity.panelPadding) {
+            if runtime.outdatedPackages.isEmpty && !runtime.isCheckingUpdates {
+                VStack(spacing: ArgusTheme.Space.xs) {
+                    Text(runtime.lastUpdatesCheck == nil ? "Not checked yet" : "All up to date")
+                        .font(.callout.weight(.medium))
+                    Text(
+                        runtime.lastUpdatesCheck == nil
+                            ? "Check Updates scans your local Homebrew installation."
+                            : "No outdated formulae or casks found."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, ArgusTheme.Space.xl)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(runtime.outdatedPackages.enumerated()), id: \.element.id) { index, pkg in
+                        if index > 0 {
+                            Divider()
+                        }
+                        HStack(spacing: ArgusTheme.Space.sm) {
+                            Text(pkg.name)
+                                .font(.body.weight(.medium))
+                            ArgusNeutralTag(text: pkg.isCask ? "Cask" : "Formula")
+                            Spacer()
+                            Text("\(pkg.installedVersion)  →  \(pkg.currentVersion)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, ArgusTheme.Space.xs)
+                        .frame(minHeight: runtime.dataDensity.rowHeight - ArgusTheme.Space.sm)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Alerts
+
+    private var alertsContent: some View {
+        ScrollView {
+            ArgusPanel(padding: runtime.dataDensity.panelPadding) {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: ArgusTheme.Space.xs) {
+                        Text("Recent Alerts")
+                            .font(.subheadline.weight(.semibold))
+                        Text("\(runtime.recentAlerts.count)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.tertiary)
+                        Spacer()
+                    }
+                    .padding(.bottom, ArgusTheme.Space.xs)
+
+                    if runtime.recentAlerts.isEmpty {
+                        Text("No alerts in this session.")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .padding(.vertical, ArgusTheme.Space.xl)
+                            .frame(maxWidth: .infinity)
+                    } else {
+                        ForEach(Array(runtime.recentAlerts.enumerated()), id: \.element.id) { index, event in
+                            if index > 0 {
+                                Divider()
+                            }
+                            HStack(spacing: ArgusTheme.Space.sm) {
+                                Rectangle()
+                                    .fill(event.severity == .critical ? ArgusTheme.bad : ArgusTheme.warn)
+                                    .frame(width: 6, height: 6)
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(event.title)
+                                        .font(.caption.weight(.medium))
+                                    Text(event.message)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
+                                }
+                                Spacer()
+                                Text(TelemetryFormat.relativeTime(from: event.timestamp))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .padding(.vertical, ArgusTheme.Space.xs)
+                        }
+                    }
+                }
+            }
+            .padding(ArgusTheme.Space.xl)
+        }
+        .argusSoftScrollEdge()
+        .navigationTitle("Alerts")
+    }
+
+    // MARK: Remote / Host Mode
 
     private var remoteContent: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                ArgusContentCard(padding: 18) {
-                    VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: ArgusTheme.Space.lg) {
+                ArgusPanel(padding: runtime.dataDensity.panelPadding) {
+                    VStack(alignment: .leading, spacing: ArgusTheme.Space.md) {
+                        Text("Host Mode")
+                            .font(.headline)
                         Toggle("Enable Host Mode (Tier 1 LAN & Tailscale)", isOn: Binding(
                             get: { runtime.isHostModeEnabled },
                             set: { runtime.setHostMode(enabled: $0) }
                         ))
-                        .font(.headline)
-
-                        Toggle("Allow paired viewers to stop dev servers (RW)", isOn: Binding(
+                        Toggle("Allow paired viewers to stop dev servers", isOn: Binding(
                             get: { runtime.allowRemoteStop },
                             set: { runtime.setAllowRemoteStop($0) }
                         ))
                         .disabled(!runtime.isHostModeEnabled)
-
                         Text("Tailscale / WireGuard works transparently over the same TLS WebSocket (no Tailscale SDK required). Bearer tokens persist across restarts until you rotate them.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-
                         if let error = runtime.hostError {
                             Label(error, systemImage: "exclamationmark.triangle")
                                 .font(.caption)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(ArgusTheme.bad)
                         }
                     }
                 }
 
                 if runtime.isHostModeEnabled, let payload = runtime.pairingPayload {
-                    ArgusContentCard(padding: 18) {
-                        HStack(alignment: .top, spacing: 24) {
-                            VStack(spacing: 10) {
+                    ArgusPanel(padding: runtime.dataDensity.panelPadding) {
+                        HStack(alignment: .top, spacing: ArgusTheme.Space.xl) {
+                            VStack(spacing: ArgusTheme.Space.sm) {
                                 if let json = runtime.pairingJSON, let qr = QRCodeRenderer.image(from: json) {
                                     Image(nsImage: qr)
                                         .interpolation(.none)
                                         .resizable()
                                         .scaledToFit()
-                                        .frame(width: 220, height: 220)
-                                        .padding(12)
-                                        .background(.white, in: RoundedRectangle(cornerRadius: 12))
+                                        .frame(width: 200, height: 200)
+                                        .padding(ArgusTheme.Space.xs)
+                                        .background(.white, in: RoundedRectangle(cornerRadius: ArgusTheme.Radius.md))
                                 }
-                                Text("Scan with Argus iOS Companion")
+                                Text("Scan with Argus companion apps")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
 
-                            VStack(alignment: .leading, spacing: 10) {
-                                HStack {
-                                    Label(
-                                        runtime.connectedViewers > 0 ? "\(runtime.connectedViewers) viewer(s) connected" : "Waiting for viewer…",
-                                        systemImage: runtime.connectedViewers > 0 ? "checkmark.circle.fill" : "antenna.radiowaves.left.and.right"
+                            VStack(alignment: .leading, spacing: ArgusTheme.Space.md) {
+                                HStack(spacing: ArgusTheme.Space.xs) {
+                                    Rectangle()
+                                        .fill(runtime.connectedViewers > 0 ? ArgusTheme.ok : ArgusTheme.hairline)
+                                        .frame(width: 6, height: 6)
+                                    Text(
+                                        runtime.connectedViewers > 0
+                                            ? "\(runtime.connectedViewers) viewer connected"
+                                            : "Waiting for viewer"
                                     )
-                                    .font(.headline)
-                                    .foregroundStyle(runtime.connectedViewers > 0 ? .green : .primary)
+                                    .font(.subheadline.weight(.semibold))
                                     Spacer()
                                     Button("Refresh IPs") {
                                         runtime.refreshPairingAddresses()
@@ -650,30 +915,30 @@ struct DashboardView: View {
 
                                 LabeledContent("Port", value: "\(payload.port)")
                                     .font(.callout.monospacedDigit())
-                                LabeledContent("Permission", value: payload.perm == .rw ? "Read / Write (Stop allowed)" : "Read-Only")
-                                    .font(.callout)
+                                LabeledContent(
+                                    "Permission",
+                                    value: payload.perm == .rw ? "Read-write (stop allowed)" : "Read-only"
+                                )
+                                .font(.callout)
 
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("Candidate Hosts")
-                                        .font(.caption.weight(.semibold))
+                                VStack(alignment: .leading, spacing: ArgusTheme.Space.xs) {
+                                    Text("Candidate hosts")
+                                        .font(.caption.weight(.medium))
                                         .foregroundStyle(.secondary)
                                     ForEach(payload.hosts, id: \.self) { host in
-                                        let isTS = NetworkAddressDetector.isTailscaleIPv4(host)
-                                        HStack(spacing: 6) {
+                                        HStack(spacing: ArgusTheme.Space.xs) {
                                             Text(host)
                                                 .font(.callout.monospaced())
-                                            Text(isTS ? "Tailscale" : "LAN")
-                                                .font(.caption2.weight(.semibold))
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 2)
-                                                .background((isTS ? ArgusPalette.routeTailscale : ArgusPalette.routeLAN).opacity(0.16), in: Capsule())
+                                            ArgusNeutralTag(
+                                                text: NetworkAddressDetector.isTailscaleIPv4(host) ? "Tailscale" : "LAN"
+                                            )
                                         }
                                     }
                                 }
 
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("TLS Fingerprint (SHA-256)")
-                                        .font(.caption.weight(.semibold))
+                                VStack(alignment: .leading, spacing: ArgusTheme.Space.xs) {
+                                    Text("TLS fingerprint (SHA-256)")
+                                        .font(.caption.weight(.medium))
                                         .foregroundStyle(.secondary)
                                     Text(payload.fp)
                                         .font(.caption2.monospaced())
@@ -681,44 +946,44 @@ struct DashboardView: View {
                                         .lineLimit(2)
                                 }
 
-                                ArgusGlassContainer(spacing: 8) {
-                                    HStack(spacing: 8) {
-                                        Button {
-                                            if let json = runtime.pairingJSON {
-                                                NSPasteboard.general.clearContents()
-                                                NSPasteboard.general.setString(json, forType: .string)
-                                                copiedJSON = true
-                                                Task {
-                                                    try? await Task.sleep(for: .seconds(2))
-                                                    copiedJSON = false
-                                                }
+                                HStack(spacing: ArgusTheme.Space.sm) {
+                                    Button {
+                                        if let json = runtime.pairingJSON {
+                                            NSPasteboard.general.clearContents()
+                                            NSPasteboard.general.setString(json, forType: .string)
+                                            copiedJSON = true
+                                            Task {
+                                                try? await Task.sleep(for: .seconds(2))
+                                                copiedJSON = false
                                             }
-                                        } label: {
-                                            Label(copiedJSON ? "Copied Pairing JSON" : "Copy Pairing JSON", systemImage: copiedJSON ? "checkmark" : "doc.on.doc")
                                         }
-                                        .argusGlassButtonStyle(prominent: true)
+                                    } label: {
+                                        Label(
+                                            copiedJSON ? "Copied" : "Copy Pairing JSON",
+                                            systemImage: copiedJSON ? "checkmark" : "doc.on.doc"
+                                        )
+                                    }
+                                    .buttonStyle(.borderedProminent)
 
-                                        Button("Rotate Token", role: .destructive) {
-                                            runtime.rotatePairingToken()
-                                        }
-                                        .argusGlassButtonStyle(prominent: false)
+                                    Button("Rotate Token", role: .destructive) {
+                                        runtime.rotatePairingToken()
                                     }
                                 }
-                                .padding(.top, 4)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                 }
             }
-            .padding(24)
+            .padding(ArgusTheme.Space.xl)
         }
         .argusSoftScrollEdge()
         .navigationTitle("Remote / Host Mode")
     }
 }
 
-/// Shared settings content used by both the Dashboard "Settings" section and the macOS `Settings` scene (`⌘,`).
+// MARK: - Settings (shared by the sidebar section and the ⌘, scene)
+
 struct SettingsContentView: View {
     @Bindable var runtime: AppRuntime
     @State private var licenseKeyInput: String = ""
@@ -729,9 +994,9 @@ struct SettingsContentView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                ArgusContentCard(padding: 18) {
-                    VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: ArgusTheme.Space.lg) {
+                ArgusPanel(padding: ArgusTheme.Space.lg) {
+                    VStack(alignment: .leading, spacing: ArgusTheme.Space.md) {
                         Text("General")
                             .font(.headline)
                         Toggle("Launch Argus at Login", isOn: Binding(
@@ -741,44 +1006,66 @@ struct SettingsContentView: View {
                         Text("Starts Argus quietly in the menu bar when you sign in.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+
+                        HStack {
+                            Text("Density")
+                            Spacer()
+                            Picker(
+                                "Density",
+                                selection: Binding(
+                                    get: { runtime.dataDensity },
+                                    set: { runtime.setDataDensity($0) }
+                                )
+                            ) {
+                                ForEach(ArgusTheme.DataDensity.allCases) { density in
+                                    Text(density.rawValue).tag(density)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(width: 180)
+                        }
+                        Text("Dense tightens rows and panel padding; type sizes never change.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
 
-                ArgusContentCard(padding: 18) {
-                    VStack(alignment: .leading, spacing: 10) {
+                ArgusPanel(padding: ArgusTheme.Space.lg) {
+                    VStack(alignment: .leading, spacing: ArgusTheme.Space.md) {
                         HStack {
                             Text("License & Tier")
                                 .font(.headline)
                             Spacer()
-                            Text(runtime.effectiveLicenseState.tier == .pro ? "PRO" : "FREE")
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(
-                                    (runtime.effectiveLicenseState.tier == .pro ? Color.green : Color.secondary).opacity(0.18),
-                                    in: Capsule()
-                                )
+                            ArgusNeutralTag(
+                                text: runtime.effectiveLicenseState.tier == .pro ? "Pro" : "Free"
+                            )
                         }
 
                         switch runtime.effectiveLicenseState {
                         case .free:
-                            HStack(spacing: 8) {
+                            HStack(spacing: ArgusTheme.Space.sm) {
                                 SecureField("Lemon Squeezy License Key", text: $licenseKeyInput)
                                     .textFieldStyle(.roundedBorder)
                                 Button(runtime.isActivatingLicense ? "Checking…" : "Activate") {
                                     runtime.activateLicense(key: licenseKeyInput)
                                 }
-                                .argusGlassButtonStyle(prominent: true)
-                                .disabled(runtime.isActivatingLicense || licenseKeyInput.trimmingCharacters(in: .whitespaces).isEmpty)
+                                .buttonStyle(.borderedProminent)
+                                .disabled(
+                                    runtime.isActivatingLicense
+                                        || licenseKeyInput.trimmingCharacters(in: .whitespaces).isEmpty
+                                )
                             }
                             Text("Free includes local monitoring, dev toolkit, CSV/JSON export, and LAN/Tailscale Fleet View.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         case let .pro(maskedKey, _, graceUntil):
-                            LabeledContent("Active Key", value: maskedKey)
+                            LabeledContent("Active key", value: maskedKey)
                                 .font(.callout.monospaced())
-                            LabeledContent("Offline Grace Until", value: graceUntil.formatted(date: .abbreviated, time: .omitted))
-                                .font(.callout)
+                            LabeledContent(
+                                "Offline grace until",
+                                value: graceUntil.formatted(date: .abbreviated, time: .omitted)
+                            )
+                            .font(.callout)
                             Button("Deactivate License", role: .destructive) {
                                 runtime.clearLicense()
                             }
@@ -786,27 +1073,27 @@ struct SettingsContentView: View {
                         case let .graceExpired(maskedKey):
                             Text("Offline grace expired for \(maskedKey). Reconnect and reactivate to continue Pro features.")
                                 .font(.caption)
-                                .foregroundStyle(.orange)
-                            HStack(spacing: 8) {
+                                .foregroundStyle(ArgusTheme.warn)
+                            HStack(spacing: ArgusTheme.Space.sm) {
                                 SecureField("License Key", text: $licenseKeyInput)
                                     .textFieldStyle(.roundedBorder)
                                 Button("Revalidate") {
                                     runtime.activateLicense(key: licenseKeyInput)
                                 }
-                                .argusGlassButtonStyle(prominent: true)
+                                .buttonStyle(.borderedProminent)
                             }
                         }
 
-                        if let msg = runtime.licenseMessage {
-                            Text(msg)
+                        if let message = runtime.licenseMessage {
+                            Text(message)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                     }
                 }
 
-                ArgusContentCard(padding: 18) {
-                    VStack(alignment: .leading, spacing: 10) {
+                ArgusPanel(padding: ArgusTheme.Space.lg) {
+                    VStack(alignment: .leading, spacing: ArgusTheme.Space.md) {
                         Text("Alerts")
                             .font(.headline)
                         ForEach(runtime.alertRules) { rule in
@@ -814,39 +1101,39 @@ struct SettingsContentView: View {
                                 get: { rule.isEnabled },
                                 set: { runtime.setAlertRuleEnabled(id: rule.id, enabled: $0) }
                             )) {
-                                HStack {
+                                HStack(spacing: ArgusTheme.Space.xs) {
                                     Text(rule.name)
-                                    Text(rule.severity.rawValue.uppercased())
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(rule.severity == .critical ? .red : .orange)
+                                    Text(rule.severity.rawValue)
+                                        .font(.caption2)
+                                        .foregroundStyle(rule.severity == .critical ? ArgusTheme.bad : ArgusTheme.warn)
                                 }
                             }
                         }
 
                         if !runtime.recentAlerts.isEmpty {
                             Divider()
-                            Text("Recent Alerts")
+                            Text("Recent alerts")
                                 .font(.subheadline.weight(.semibold))
                             ForEach(runtime.recentAlerts.prefix(5)) { event in
-                                HStack {
-                                    Circle()
-                                        .fill(event.severity == .critical ? .red : .orange)
+                                HStack(spacing: ArgusTheme.Space.xs) {
+                                    Rectangle()
+                                        .fill(event.severity == .critical ? ArgusTheme.bad : ArgusTheme.warn)
                                         .frame(width: 6, height: 6)
                                     Text("\(event.title): \(event.message)")
                                         .font(.caption)
                                         .lineLimit(1)
                                     Spacer()
-                                    Text(event.timestamp.formatted(date: .omitted, time: .shortened))
+                                    Text(TelemetryFormat.relativeTime(from: event.timestamp))
                                         .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(.tertiary)
                                 }
                             }
                         }
                     }
                 }
 
-                ArgusContentCard(padding: 18) {
-                    VStack(alignment: .leading, spacing: 10) {
+                ArgusPanel(padding: ArgusTheme.Space.lg) {
+                    VStack(alignment: .leading, spacing: ArgusTheme.Space.md) {
                         Text("Cloud & Remote Endpoints (Optional)")
                             .font(.headline)
                         TextField("Analytics Ping URL (https://…)", text: $analyticsEndpointInput)
@@ -855,7 +1142,7 @@ struct SettingsContentView: View {
                             .textFieldStyle(.roundedBorder)
                         TextField("Tier 3 Pro Relay URL (wss://…)", text: $proRelayEndpointInput)
                             .textFieldStyle(.roundedBorder)
-                        HStack(spacing: 10) {
+                        HStack(spacing: ArgusTheme.Space.md) {
                             Button("Save Endpoints") {
                                 runtime.saveRemoteEndpoints(
                                     analytics: analyticsEndpointInput,
@@ -863,9 +1150,8 @@ struct SettingsContentView: View {
                                     relay: proRelayEndpointInput
                                 )
                             }
-                            .argusGlassButtonStyle(prominent: false)
-                            if let msg = runtime.endpointsMessage {
-                                Text(msg)
+                            if let message = runtime.endpointsMessage {
+                                Text(message)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -883,8 +1169,8 @@ struct SettingsContentView: View {
                     proRelayEndpointInput = runtime.remoteEndpoints.proRelayBaseURL?.absoluteString ?? ""
                 }
 
-                ArgusContentCard(padding: 18) {
-                    VStack(alignment: .leading, spacing: 10) {
+                ArgusPanel(padding: ArgusTheme.Space.lg) {
+                    VStack(alignment: .leading, spacing: ArgusTheme.Space.md) {
                         Text("Privacy")
                             .font(.headline)
                         Toggle("Disable Anonymous Active-Device Ping", isOn: Binding(
@@ -897,8 +1183,8 @@ struct SettingsContentView: View {
                     }
                 }
 
-                ArgusContentCard(padding: 18) {
-                    VStack(alignment: .leading, spacing: 10) {
+                ArgusPanel(padding: ArgusTheme.Space.lg) {
+                    VStack(alignment: .leading, spacing: ArgusTheme.Space.md) {
                         HStack {
                             Text("Local SQLite Database")
                                 .font(.headline)
@@ -906,7 +1192,6 @@ struct SettingsContentView: View {
                             Button("Run Rollup & Prune") {
                                 Task { await runtime.runMaintenanceNow() }
                             }
-                            .argusGlassButtonStyle(prominent: false)
                             .controlSize(.small)
                         }
 
@@ -931,51 +1216,64 @@ struct SettingsContentView: View {
                     }
                 }
             }
-            .padding(24)
+            .padding(ArgusTheme.Space.xl)
         }
         .argusSoftScrollEdge()
         .navigationTitle("Settings")
     }
 }
 
-private struct SummaryTile: View {
-    let title: String
-    let value: String
-    let detail: String
-    let symbol: String
-    let tint: Color
+// MARK: - Chart panel helpers
 
-    var body: some View {
-        ArgusContentCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 6) {
-                Label(title, systemImage: symbol)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                Text(value)
-                    .font(.title2.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(tint == .secondary ? .primary : tint)
-                    .lineLimit(1)
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-}
-
-private struct ChartCard<Content: View>: View {
+/// Panel with a title row and an inline line-label row (no Charts legend for
+/// ≤ 2 series — lines are labelled directly per SYSTEM.md §4).
+private struct ChartPanel<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content
 
     var body: some View {
-        ArgusContentCard(padding: 16) {
-            VStack(alignment: .leading, spacing: 10) {
+        ArgusPanel(padding: ArgusTheme.Space.lg) {
+            VStack(alignment: .leading, spacing: ArgusTheme.Space.sm) {
                 Text(title)
-                    .font(.headline)
+                    .font(.subheadline.weight(.semibold))
                 content
             }
+        }
+    }
+}
+
+private struct ChartPanelLegend: View {
+    let entries: [(label: String, color: Color, dashed: Bool)]
+
+    var body: some View {
+        HStack(spacing: ArgusTheme.Space.md) {
+            ForEach(entries, id: \.label) { entry in
+                HStack(spacing: ArgusTheme.Space.xs) {
+                    LineSwatch(color: entry.color, dashed: entry.dashed)
+                    Text(entry.label)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
+
+/// A 12×2 line swatch; dashed renders three 3×2 dashes (glyph geometry, like
+/// the 6×6 status square — not layout spacing).
+private struct LineSwatch: View {
+    let color: Color
+    let dashed: Bool
+
+    var body: some View {
+        if dashed {
+            HStack(spacing: 2) {
+                Rectangle().fill(color).frame(width: 3, height: 2)
+                Rectangle().fill(color).frame(width: 3, height: 2)
+                Rectangle().fill(color).frame(width: 3, height: 2)
+            }
+        } else {
+            Rectangle().fill(color).frame(width: 12, height: 2)
         }
     }
 }

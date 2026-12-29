@@ -1,0 +1,107 @@
+using Argus.App.Views;
+using Microsoft.UI.Composition.SystemBackdrops;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Windows.Graphics;
+
+namespace Argus.App;
+
+/// <summary>
+/// Dashboard shell (DESIGN.md §3.1): 1200 × 800 default, Mica (BaseAlt)
+/// backdrop with the Windows 10 solid fallback handled by the system,
+/// TitleBar control, left NavigationView over the seven Argus pages.
+/// </summary>
+public sealed partial class MainWindow : Window
+{
+    private const int DefaultWidth = 1200;
+    private const int DefaultHeight = 800;
+    private bool _appliedDefaultSize;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+
+        // Mica is Windows 11 only; on Windows 10 the window falls back to a
+        // solid theme colour (DESIGN.md §3.1) — designed for both.
+        SystemBackdrop = new MicaBackdrop { Kind = MicaBackdropKind.BaseAlt };
+        ExtendsContentIntoTitleBar = true;
+        Activated += OnFirstActivated;
+
+        ContentFrame.Navigated += (_, _) => UpdateSelectionFromFrame();
+    }
+
+    /// <summary>Applies the 1200×800 default size once, in physical pixels.</summary>
+    private void OnFirstActivated(object sender, WindowActivatedEventArgs args)
+    {
+        if (_appliedDefaultSize || args.WindowActivationState == ActivationState.Deactivated)
+        {
+            return;
+        }
+        _appliedDefaultSize = true;
+        var scale = Content?.XamlRoot?.RasterizationScale ?? 1.0;
+        AppWindow.Resize(new SizeInt32(
+            Width: (int)(DefaultWidth * scale),
+            Height: (int)(DefaultHeight * scale)));
+    }
+
+    private void OnNavItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
+    {
+        if (ReferenceEquals(args.InvokedItem, sender.SettingsItem))
+        {
+            Navigate(typeof(SettingsPage), "settings");
+            return;
+        }
+        if (args.InvokedItemContainer?.Tag is string tag)
+        {
+            Navigate(PageForTag(tag), tag);
+        }
+    }
+
+    private static System.Type PageForTag(string tag) => tag switch
+    {
+        "overview" => typeof(OverviewPage),
+        "hardware" => typeof(HardwarePage),
+        "ports" => typeof(PortsPage),
+        "updates" => typeof(UpdatesPage),
+        "fleet" => typeof(FleetPage),
+        "remotehost" => typeof(RemoteHostPage),
+        "settings" => typeof(SettingsPage),
+        _ => typeof(OverviewPage),
+    };
+
+    public void NavigateToPage(System.Type pageType) =>
+        ContentFrame.Navigate(pageType);
+
+    public void NavigateToSettings() =>
+        Navigate(typeof(SettingsPage), "settings");
+
+    private void Navigate(System.Type pageType, string tag)
+    {
+        if (ContentFrame.CurrentSourcePageType == pageType)
+        {
+            return;
+        }
+        // Never cache telemetry pages: values update via x:Bind.
+        ContentFrame.Navigate(pageType, null, new Microsoft.UI.Xaml.Media.Animation
+            .SuppressNavigationTransitionInfo());
+    }
+
+    private void UpdateSelectionFromFrame()
+    {
+        var pageType = ContentFrame.CurrentSourcePageType;
+        var target = pageType switch
+        {
+            var type when type == typeof(HardwarePage) => NavHardware,
+            var type when type == typeof(PortsPage) => NavPorts,
+            var type when type == typeof(UpdatesPage) => NavUpdates,
+            var type when type == typeof(FleetPage) => NavFleet,
+            var type when type == typeof(RemoteHostPage) => NavRemoteHost,
+            var type when type == typeof(SettingsPage) => (NavigationViewItem?)RootNav.SettingsItem,
+            _ => NavOverview,
+        };
+        if (target is not null && !ReferenceEquals(RootNav.SelectedItem, target))
+        {
+            RootNav.SelectedItem = target;
+        }
+    }
+}

@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Argus.App — WinUI 3 dashboard + system-tray agent (ADR-0005).
+    Unpackaged (WindowsPackageType=None) with a self-contained Windows App
+    SDK runtime so the Inno Setup + Velopack pipeline can ship it without MSIX.
+    API floor: Windows App SDK 1.7 (TitleBar control); current stable: 2.0.x.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows10.0.22621.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <RootNamespace>Argus.App</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+    <EnableDefaultPageItems>false</EnableDefaultPageItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Argus.Core\Argus.Core.csproj" />
+  </ItemGroup>
+
+  <!-- XAML compilation inputs (EnableDefaultPageItems is off to keep the list explicit). -->
+  <ItemGroup>
+    <ApplicationDefinition Include="App.xaml" SubType="Designer" />
+    <Page Include="MainWindow.xaml" SubType="Designer" Generator="XamlIntelliSenseFileGenerator" />
+    <Page Include="TrayFlyoutWindow.xaml" SubType="Designer" Generator="XamlIntelliSenseFileGenerator" />
+    <Page Include="Views\OverviewPage.xaml" SubType="Designer" Generator="XamlIntelliSenseFileGenerator" />
+    <Page Include="Views\HardwarePage.xaml" SubType="Designer" Generator="XamlIntelliSenseFileGenerator" />
+    <Page Include="Views\PortsPage.xaml" SubType="Designer" Generator="XamlIntelliSenseFileGenerator" />
+    <Page Include="Views\UpdatesPage.xaml" SubType="Designer" Generator="XamlIntelliSenseFileGenerator" />
+    <Page Include="Views\FleetPage.xaml" SubType="Designer" Generator="XamlIntelliSenseFileGenerator" />
+    <Page Include="Views\RemoteHostPage.xaml" SubType="Designer" Generator="XamlIntelliSenseFileGenerator" />
+    <Page Include="Views\SettingsPage.xaml" SubType="Designer" Generator="XamlIntelliSenseFileGenerator" />
+  </ItemGroup>
+
+</Project>

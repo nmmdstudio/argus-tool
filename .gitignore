@@ -18,6 +18,9 @@ DerivedData/
 *.dSYM.zip
 *.dSYM
 *.app
+# WinUI project directory is named Argus.App (case-insensitive match on macOS)
+!windows/src/Argus.App/
+!windows/src/Argus.App/**
 *.dmg
 *.pkg
 timeline.xctimeline

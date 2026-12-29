@@ -188,18 +188,24 @@ class SystemSnapshot:
     brightness: Optional[DisplayBrightness] = None
 
     def to_json_dict(self) -> Dict[str, Any]:
-        return {
+        payload: Dict[str, Any] = {
             "timestamp": isoformat_utc(self.timestamp),
             "cpu": self.cpu.to_json_dict(),
             "memory": self.memory.to_json_dict(),
-            "gpu": self.gpu.to_json_dict() if self.gpu is not None else None,
-            "npu": self.npu.to_json_dict() if self.npu is not None else None,
-            "thermal": self.thermal.to_json_dict() if self.thermal is not None else None,
             "network": self.network.to_json_dict(),
-            "brightness": (
-                self.brightness.to_json_dict() if self.brightness is not None else None
-            ),
         }
+        # Unsampled optionals are omitted, never JSON null (export-v1 §3):
+        # the Swift encoder is synthesized Codable (encodeIfPresent), so the
+        # wire contract has no explicit null keys for these metrics.
+        if self.gpu is not None:
+            payload["gpu"] = self.gpu.to_json_dict()
+        if self.npu is not None:
+            payload["npu"] = self.npu.to_json_dict()
+        if self.thermal is not None:
+            payload["thermal"] = self.thermal.to_json_dict()
+        if self.brightness is not None:
+            payload["brightness"] = self.brightness.to_json_dict()
+        return payload
 
     @classmethod
     def from_json_dict(cls, data: Dict[str, Any]) -> "SystemSnapshot":

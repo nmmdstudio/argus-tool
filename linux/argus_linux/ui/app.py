@@ -1,11 +1,12 @@
 """Argus GTK4 + libadwaita application (ADR-0006, docs/design/DESIGN.md §5.1).
 
-Layout: ``AdwNavigationSplitView`` with the six-section sidebar (Overview,
-Hardware, Ports, Updates, Remote / Host, Settings), ``AdwHeaderBar``,
-boxed-list preferences, ``.card`` KPI tiles, ``AdwToast`` results, and the
-system accent/dark preference via libadwaita named colours — no custom theme.
-Tray is a best-effort KDE StatusNotifierItem export (GNOME shows no tray
-without an extension, which DESIGN.md §5.1 accepts).
+Layout: ``AdwNavigationSplitView`` with the seven-section sidebar (Overview,
+Hardware, Ports, Local AI, Updates, Remote / Host, Settings),
+``AdwHeaderBar``, boxed-list preferences, ``.card`` KPI tiles, ``AdwToast``
+results, and the system accent/dark preference via libadwaita named colours —
+``style.css`` aliases those colours as Argus tokens (SYSTEM.md §7) and never
+overrides the theme. Tray is a best-effort KDE StatusNotifierItem export
+(GNOME shows no tray without an extension, which DESIGN.md §5.1 accepts).
 
 Everything imports cleanly without PyGObject installed: ``main()`` prints an
 install hint and exits 1, so tests, the CLI, and headless hosts are unaffected.
@@ -16,6 +17,7 @@ import asyncio
 import socket
 import sys
 import threading
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 try:  # optional [gui] extra — never required by core/CLI/server/tests
@@ -23,18 +25,21 @@ try:  # optional [gui] extra — never required by core/CLI/server/tests
 
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
-    from gi.repository import Adw, GLib, Gio, Gtk  # type: ignore
+    gi.require_version("Gdk", "4.0")
+    from gi.repository import Adw, GLib, Gdk, Gio, Gtk  # type: ignore
 
     HAVE_GUI = True
 except Exception:  # pragma: no cover — hit only without PyGObject/GTK typelibs
     gi = None
     Adw = None
     GLib = None
+    Gdk = None
     Gio = None
     Gtk = None
     HAVE_GUI = False
 
 APPLICATION_ID = "dev.argus.Argus"  # TODO(brand): finalize domain
+STYLE_CSS_PATH = Path(__file__).with_name("style.css")  # the one theme file (SYSTEM.md §7)
 MISSING_DEPS_MESSAGE = """\
 Argus needs GTK 4 + libadwaita + PyGObject, which is not installed.
 
@@ -47,6 +52,7 @@ PAGES: Tuple[Tuple[str, str], ...] = (
     ("overview", "Overview"),
     ("hardware", "Hardware"),
     ("ports", "Ports"),
+    ("localai", "Local AI"),
     ("updates", "Updates"),
     ("remote", "Remote / Host"),
     ("settings", "Settings"),
@@ -286,6 +292,25 @@ if HAVE_GUI:
             self._refresh_ports()
             return self._page(box)
 
+        def _build_localai_page(self) -> "Gtk.Widget":
+            # Engine telemetry ships in Milestone 9 (ROADMAP.md "Local AI
+            # Station & Usage"); the section exists now so the sidebar already
+            # matches SYSTEM.md §3.1. One factual sentence, no fake action.
+            group = Adw.PreferencesGroup(title="Local AI")
+            group.add(
+                Adw.ActionRow(
+                    title="Engine list arrives in Milestone 9",
+                    subtitle=(
+                        "Ollama, llama.cpp, LM Studio, MLX and vLLM with live "
+                        "tok/s, resident models and memory."
+                    ),
+                )
+            )
+
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=12)
+            box.append(group)
+            return self._page(box)
+
         def _build_updates_page(self) -> "Gtk.Widget":
             from argus_linux.packages import check_outdated_packages
 
@@ -487,11 +512,28 @@ if HAVE_GUI:
             super().__init__(application_id=APPLICATION_ID)
 
         def do_activate(self) -> None:  # noqa: N802 (PyGObject override)
+            self._load_theme()
             window = self.props.active_window or ArgusWindow(application=self)
             window.present()
             tray = StatusNotifierItem("Argus", window.present)
             if tray.register():  # KDE Plasma; GNOME has no tray by default
                 tray.set_status("Active")
+
+        @staticmethod
+        def _load_theme() -> None:
+            """Load the single Argus token file (SYSTEM.md §7). Best effort:
+            a display-less session or unreadable file never blocks startup."""
+            display = Gdk.Display.get_default()
+            if display is None:
+                return
+            provider = Gtk.CssProvider()
+            try:
+                provider.load_from_path(str(STYLE_CSS_PATH))
+            except Exception:
+                return
+            Gtk.StyleContext.add_provider_for_display(
+                display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+            )
 
 
 def main(argv: Optional[List[str]] = None) -> int:

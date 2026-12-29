@@ -1,10 +1,12 @@
 import ArgusShared
 import SwiftUI
 
-/// Root screen: the Macs this phone is paired with, plus Argus hosts visible on the LAN.
+/// Fleet tab root: the Macs this phone is paired with, plus Argus hosts visible on the LAN.
 ///
-/// Layering (docs/design/DESIGN.md §2): the ambient canvas sits at the back, the list rows are
-/// solid content, and only the summary pills and the system toolbar float above as glass.
+/// Native inset-grouped list on the system grouped background (SYSTEM.md v3) — no custom
+/// canvas, no floating pills. The tab's `NavigationStack` lives in `ArgusMobileApp`; this
+/// view pushes `HostDetailView`. Rows carry name, platform glyph, a neutral route tag, the
+/// endpoint as key value, and a 6×6 status square (SYSTEM.md §3.3).
 struct FleetView: View {
     let hostStore: HostStore
 
@@ -19,48 +21,37 @@ struct FleetView: View {
     @State private var pairingRequest: PairingRequest?
 
     var body: some View {
-        NavigationStack {
-            List {
-                pairedSection
-                discoveredSection
-            }
-            .scrollContentBackground(.hidden)
-            .background {
-                ArgusAmbientBackground()
-            }
-            .argusSoftScrollEdge()
-            .argusFloatingHeader {
-                FleetSummaryPills(
-                    pairedCount: hostStore.hosts.count,
-                    discoveredCount: discoveredHosts.count
+        List {
+            pairedSection
+            discoveredSection
+        }
+        .listStyle(.insetGrouped)
+        .argusSoftScrollEdge()
+        .navigationTitle("Fleet")
+        .navigationDestination(for: PairedHost.ID.self) { hostID in
+            if let host = hostStore.hosts.first(where: { $0.id == hostID }) {
+                HostDetailView(host: host, hostStore: hostStore)
+            } else {
+                ContentUnavailableView(
+                    "Mac Removed",
+                    systemImage: "desktopcomputer.trianglebadge.exclamationmark",
+                    description: Text("This Mac is no longer paired with this device.")
                 )
             }
-            .navigationTitle("Argus")
-            .navigationDestination(for: PairedHost.ID.self) { hostID in
-                if let host = hostStore.hosts.first(where: { $0.id == hostID }) {
-                    HostDetailView(host: host, hostStore: hostStore)
-                } else {
-                    ContentUnavailableView(
-                        "Mac Removed",
-                        systemImage: "desktopcomputer.trianglebadge.exclamationmark",
-                        description: Text("This Mac is no longer paired with this device.")
-                    )
+        }
+        .toolbar {
+            // Toolbar items are system chrome: iOS 26+ draws this on Liquid Glass itself,
+            // so it must not get a glass style of its own (that would be glass on glass).
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    pairingRequest = PairingRequest()
+                } label: {
+                    Label("Pair a Mac", systemImage: "plus")
                 }
             }
-            .toolbar {
-                // Toolbar items are system chrome: iOS 26+ draws this on Liquid Glass itself,
-                // so it must not get a glass style of its own (that would be glass on glass).
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        pairingRequest = PairingRequest()
-                    } label: {
-                        Label("Pair a Mac", systemImage: "plus")
-                    }
-                }
-            }
-            .sheet(item: $pairingRequest) { request in
-                PairHostSheet(hostStore: hostStore, discovered: request.discovered)
-            }
+        }
+        .sheet(item: $pairingRequest) { request in
+            PairHostSheet(hostStore: hostStore, discovered: request.discovered)
         }
         .task {
             for await hosts in await browser.browse() {
@@ -87,7 +78,7 @@ struct FleetView: View {
             } else {
                 ForEach(hostStore.hosts) { host in
                     NavigationLink(value: host.id) {
-                        PairedHostRow(host: host)
+                        PairedHostRow(host: host, isOnline: isDiscovered(host))
                     }
                 }
                 .onDelete { offsets in
@@ -104,21 +95,21 @@ struct FleetView: View {
     private var discoveredSection: some View {
         Section {
             if discoveredHosts.isEmpty {
-                HStack(spacing: 10) {
+                HStack(spacing: ArgusTheme.Space.sm) {
                     ProgressView()
                     Text("Looking for Argus hosts…")
                         .foregroundStyle(.secondary)
                 }
             } else {
                 ForEach(discoveredHosts) { host in
-                    let isPaired = isPaired(host)
+                    let paired = isPaired(host)
                     Button {
                         pairingRequest = PairingRequest(discovered: host)
                     } label: {
-                        DiscoveredHostRow(host: host, isPaired: isPaired)
+                        DiscoveredHostRow(host: host, isPaired: paired)
                     }
                     .buttonStyle(.plain)
-                    .disabled(isPaired)
+                    .disabled(paired)
                 }
             }
         } header: {
@@ -136,73 +127,46 @@ struct FleetView: View {
         }
         return hostStore.hosts.contains { $0.fingerprint.hasPrefix(prefix) }
     }
-}
 
-// MARK: - Floating summary
-
-/// Glass count pills that float above the list: how many Macs are paired and how many Argus
-/// hosts are visible on the network right now.
-private struct FleetSummaryPills: View {
-    let pairedCount: Int
-    let discoveredCount: Int
-
-    var body: some View {
-        ArgusGlassContainer(spacing: 10) {
-            HStack(spacing: 10) {
-                pill(systemImage: "desktopcomputer", count: pairedCount, label: "Paired")
-
-                if discoveredCount == 0 {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("Searching LAN")
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .argusGlassSurface()
-                    .accessibilityElement(children: .combine)
-                } else {
-                    pill(systemImage: "dot.radiowaves.left.and.right", count: discoveredCount, label: "Nearby")
-                }
-
-                Spacer(minLength: 0)
+    /// A paired Mac currently advertising on the LAN is genuinely reachable right now;
+    /// absence only means "not seen on Bonjour", never a claim about Tailscale reachability.
+    private func isDiscovered(_ host: PairedHost) -> Bool {
+        discoveredHosts.contains { discovered in
+            guard let prefix = discovered.fingerprintPrefix?.lowercased(), !prefix.isEmpty else {
+                return false
             }
+            return host.fingerprint.hasPrefix(prefix)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 8)
-    }
-
-    private func pill(systemImage: String, count: Int, label: String) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: systemImage)
-                .foregroundStyle(.secondary)
-            Text(verbatim: "\(count)")
-                .fontWeight(.semibold)
-                .monospacedDigit()
-                .contentTransition(.numericText())
-            Text(label)
-        }
-        .font(.subheadline.weight(.medium))
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .argusGlassSurface()
-        .accessibilityElement(children: .combine)
     }
 }
 
-// MARK: - Rows (content layer: solid, never glass)
+// MARK: - Platform glyphs
+
+/// SF Symbol for a reported platform. Paired hosts are Macs by construction of the pairing
+/// flow, so they always get the Mac glyph.
+private func platformGlyph(_ platform: String?) -> String {
+    switch platform?.lowercased() {
+    case "ios": "iphone"
+    case "android": "smartphone"
+    case "linux": "server.rack"
+    default: "desktopcomputer" // macOS, Windows, unknown
+    }
+}
+
+// MARK: - Rows
 
 private struct PairedHostRow: View {
     let host: PairedHost
+    /// Whether the host is advertising on the LAN right now (live Bonjour fact).
+    let isOnline: Bool
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "desktopcomputer")
+        HStack(spacing: ArgusTheme.Space.md) {
+            Image(systemName: platformGlyph("macos"))
                 .font(.title3)
-                .foregroundStyle(.tint)
-                .frame(width: 32)
-            VStack(alignment: .leading, spacing: 2) {
+                .foregroundStyle(.secondary)
+                .frame(width: ArgusTheme.Space.xxl)
+            VStack(alignment: .leading, spacing: ArgusTheme.Space.xs) {
                 Text(host.name)
                     .font(.headline)
                 Text(endpointSummary)
@@ -211,13 +175,26 @@ private struct PairedHostRow: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
-            Spacer(minLength: 8)
-            PermissionBadge(permission: host.permission)
+            Spacer(minLength: ArgusTheme.Space.sm)
+            if let route {
+                ArgusNeutralTag(route.rawValue)
+            }
+            ArgusStatusSquare(
+                color: isOnline ? ArgusTheme.ok : Color.secondary,
+                word: isOnline ? "Online" : "Paired"
+            )
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, ArgusTheme.Space.xs)
+        .frame(minHeight: ArgusTheme.minimumHitTarget)
         .accessibilityElement(children: .combine)
     }
 
+    private var route: NetworkRoute? {
+        guard let primary = host.hosts.first else { return nil }
+        return NetworkRoute(host: primary)
+    }
+
+    /// The key value a fleet row can know without connecting: the host endpoint.
     private var endpointSummary: String {
         guard let primary = host.hosts.first else {
             return "No address"
@@ -233,32 +210,27 @@ private struct DiscoveredHostRow: View {
     let isPaired: Bool
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "dot.radiowaves.left.and.right")
+        HStack(spacing: ArgusTheme.Space.md) {
+            Image(systemName: platformGlyph(host.platform))
                 .font(.title3)
                 .foregroundStyle(.secondary)
-                .frame(width: 32)
-            VStack(alignment: .leading, spacing: 2) {
+                .frame(width: ArgusTheme.Space.xxl)
+            VStack(alignment: .leading, spacing: ArgusTheme.Space.xs) {
                 Text(host.name)
                     .font(.body)
                     .foregroundStyle(.primary)
                 Text(detail)
                     .font(.caption)
-                    .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            Spacer(minLength: 8)
-            if isPaired {
-                Label("Paired", systemImage: "checkmark.circle.fill")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(ArgusTheme.positive)
-            } else {
-                Image(systemName: "qrcode.viewfinder")
-                    .foregroundStyle(.tint)
-            }
+            Spacer(minLength: ArgusTheme.Space.sm)
+            ArgusStatusSquare(
+                color: isPaired ? Color.secondary : ArgusTheme.ok,
+                word: isPaired ? "Paired" : "Nearby"
+            )
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, ArgusTheme.Space.xs)
         .frame(minHeight: ArgusTheme.minimumHitTarget)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
@@ -266,30 +238,9 @@ private struct DiscoveredHostRow: View {
     }
 
     private var detail: String {
-        var parts: [String] = []
-        if let platform = host.platform, !platform.isEmpty {
-            parts.append(TelemetryFormat.platformName(platform))
+        guard let platform = host.platform, !platform.isEmpty else {
+            return "Argus host"
         }
-        if let prefix = host.fingerprintPrefix, !prefix.isEmpty {
-            parts.append("fingerprint \(prefix)…")
-        }
-        return parts.isEmpty ? "Argus host" : parts.joined(separator: " · ")
-    }
-}
-
-/// `RO` / `RW` tonal badge for content rows. Solid on purpose: it sits inside list rows, and
-/// the glass version of this badge lives only in the host detail's floating header.
-struct PermissionBadge: View {
-    let permission: SyncPermission
-
-    var body: some View {
-        let tint = ArgusTheme.permission(permission)
-        Text(permission.badge)
-            .font(.caption2.weight(.bold))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .foregroundStyle(tint)
-            .background(tint.opacity(0.15), in: Capsule())
-            .accessibilityLabel(permission == .rw ? "Remote stop allowed" : "Read-only")
+        return TelemetryFormat.platformName(platform)
     }
 }

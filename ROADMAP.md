@@ -181,8 +181,9 @@ Goal: ship a working solo prototype quickly with **pure-native Swift**, sharing 
 Principle: **useful every day, never sticky.** Argus earns its place by answering questions
 developers already have, then getting out of the way.
 
-#### Milestone 8: UI v2 "Instrument" (prerequisite)
-- Implement `docs/design/SYSTEM.md` tokens as one theme file per platform; migrate views; remove per-metric hues.
+#### Milestone 8: UI v3 Native-First (prerequisite)
+- **Status:** Wave 1 complete — **macOS** (`ArgusTheme.swift`, grouped sidebar, status line, `⌘K` palette, Calm/Dense density, inline stop confirm, `--render-screenshots`), **iOS** (`ArgusTheme.swift`, 4-tab bar, inline stop confirm, Light/Dark simulator captures), and **Linux** (`style.css` theme file + `export-v1` null-omission parity); `.gitignore` fixed so `windows/src/Argus.App/` is tracked. Wave 2 remaining: **Windows** (`Themes/Argus.xaml`, remove raw `FontSize`s, inline stop confirm) & **Android** (consolidate 3 theme files to 1, neutral tags, 4-tab bar, inline stop confirm).
+- Implement `docs/design/SYSTEM.md` v3 tokens as one theme file per platform; migrate views; keep Activity Monitor metric hues on sparklines/icons only.
 - Add command palette (`⌘K` / `Ctrl K`), Calm/Dense density setting, new sidebar grouping (Machine · AI · Fleet · Me).
 - **Exit:** every platform passes the `TASTE.md` checklist with light/dark screenshots in CI artifacts.
 

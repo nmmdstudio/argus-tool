@@ -1,0 +1,60 @@
+/*
+ Argus GTK theme tokens — the single Linux theme file
+ (docs/design/SYSTEM.md §7, ADR-0006, DESIGN.md §5.1).
+
+ Every colour ALIASES a libadwaita named colour; nothing overrides the
+ system theme, so the user's accent and light/dark preference keep working
+ (DESIGN.md §5.1 "do not ship a custom theme"). No hex literals, no
+ gradients; sizes come only from the SYSTEM.md §2 scales.
+*/
+
+@define-color argus_surface_base @view_bg_color;
+@define-color argus_surface_raised @card_bg_color;
+@define-color argus_accent @accent_color;
+@define-color argus_ok @success_color;
+@define-color argus_warn @warning_color;
+@define-color argus_bad @error_color;
+
+/* Status square (SYSTEM.md §4 "Status"): a 6 px square + word — no glow, no
+   pulse, never colour-only. The base class is the static "live" accent dot
+   (§2.5); the state classes override the fill, and "unknown" is hollow.
+   The accompanying word is app markup, not CSS. */
+.argus-status-dot {
+  min-width: 6px;
+  min-height: 6px;
+  border: 1px solid transparent;
+  background-color: @argus_accent;
+}
+
+.argus-status-dot.ok { background-color: @argus_ok; }
+.argus-status-dot.warn { background-color: @argus_warn; }
+.argus-status-dot.down { background-color: @argus_bad; }
+
+.argus-status-dot.unknown {
+  background-color: transparent;
+  border-color: alpha(@view_fg_color, 0.45);
+}
+
+/* Tag (SYSTEM.md §4 "Tag"): meta-size monospace, 1 px hairline border, r.sm.
+   Neutral only — never a filled coloured pill. */
+.argus-tag {
+  font-family: monospace;
+  font-size: 85%;
+  color: alpha(@view_fg_color, 0.75);
+  background-color: @argus_surface_raised;
+  border: 1px solid alpha(@view_fg_color, 0.12);
+  border-radius: 4px;
+  padding: 4px 8px;
+}
+
+/* Dense density (SYSTEM.md §6): 24 px rows, 12 px panel padding; type sizes
+   never change between modes. Calm (the default) keeps libadwaita geometry. */
+.argus-dense {
+  padding: 12px;
+}
+
+.argus-dense row {
+  min-height: 24px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}

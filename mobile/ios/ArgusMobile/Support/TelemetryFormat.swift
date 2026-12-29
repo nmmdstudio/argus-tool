@@ -54,9 +54,9 @@ enum TelemetryFormat {
 }
 
 extension SyncPermission {
-    /// Short badge text: `RO` / `RW`.
+    /// Short plain label: `ro` / `rw` (sentence case — never uppercased).
     var badge: String {
-        rawValue.uppercased()
+        rawValue
     }
 }
 

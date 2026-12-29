@@ -72,17 +72,17 @@ struct QRScannerPane: View {
             access = .unavailable("The camera couldn't be started. Paste the pairing code instead.")
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: ArgusTheme.Radius.lg, style: .continuous)
                 .strokeBorder(.white, lineWidth: 3)
                 .aspectRatio(1, contentMode: .fit)
-                .padding(56)
+                .padding(ArgusTheme.Space.xxxl)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
         .overlay {
             QRScannerOverlay(status: status, onUseManualEntry: onUseManualEntry, onCancel: onCancel)
         }
-        .clipShape(.rect(cornerRadius: 24, style: .continuous))
+        .clipShape(.rect(cornerRadius: ArgusTheme.Radius.lg, style: .continuous))
     }
 
     private static func resolveAccess() async -> Access {
@@ -119,9 +119,9 @@ struct QRScannerOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ArgusGlassContainer(spacing: 12) {
-            VStack(spacing: 12) {
-                HStack(alignment: .top, spacing: 10) {
+        ArgusGlassContainer(spacing: ArgusTheme.Space.md) {
+            VStack(spacing: ArgusTheme.Space.md) {
+                HStack(alignment: .top, spacing: ArgusTheme.Space.md) {
                     statusPill
                     Spacer(minLength: 0)
                     Button(action: onCancel) {
@@ -139,20 +139,20 @@ struct QRScannerOverlay: View {
                 Text("Point the camera at the pairing QR code shown by Argus on your Mac.")
                     .font(.footnote)
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .argusGlassSurface(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .padding(.horizontal, ArgusTheme.Space.lg)
+                    .padding(.vertical, ArgusTheme.Space.md)
+                    .argusGlassSurface(in: RoundedRectangle(cornerRadius: ArgusTheme.Radius.lg, style: .continuous))
 
                 Button(action: onUseManualEntry) {
                     Label("Enter Code Manually", systemImage: "keyboard")
                         .font(.subheadline.weight(.medium))
-                        .padding(.horizontal, 18)
+                        .padding(.horizontal, ArgusTheme.Space.lg)
                         .frame(minHeight: ArgusTheme.minimumHitTarget)
                         .argusGlassSurface(interactive: true)
                 }
                 .buttonStyle(.plain)
             }
-            .padding(12)
+            .padding(ArgusTheme.Space.md)
         }
         // A camera feed can be any brightness, so the controls always use the dark glass
         // appearance (light text), as camera interfaces conventionally do.
@@ -173,9 +173,9 @@ struct QRScannerOverlay: View {
                 .foregroundStyle(status == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(ArgusTheme.destructive))
         }
         .font(.footnote.weight(.medium))
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .argusGlassSurface(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(.horizontal, ArgusTheme.Space.lg)
+        .padding(.vertical, ArgusTheme.Space.md)
+        .argusGlassSurface(in: RoundedRectangle(cornerRadius: ArgusTheme.Radius.lg, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }

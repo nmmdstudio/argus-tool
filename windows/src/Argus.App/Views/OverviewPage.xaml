@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Argus.App.Views.OverviewPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:app="using:Argus.App"
+    mc:Ignorable="d"
+    NavigationCacheMode="Disabled">
+
+    <!--
+      Overview (DESIGN.md §1.1 "one screen, one glance"): numbers lead,
+      labels are secondary, chrome recedes. Sustained pressure surfaces in an
+      InfoBar — never a modal dialog for telemetry (§3.1).
+    -->
+    <ScrollViewer Padding="16,12,16,16">
+        <StackPanel Spacing="8">
+
+            <!-- Sustained-conditions InfoBar (DESIGN.md §3.1). -->
+            <InfoBar
+                x:Name="PressureInfoBar"
+                IsOpen="False"
+                IsClosable="True"
+                Severity="Warning"
+                Title="Memory pressure"
+                Message="{x:Bind app:TelemetryFormat.PressureDetail(Runtime.LatestSnapshot), Mode=OneWay}" />
+
+            <!-- Time range: SelectorBar (DESIGN.md §6 component mapping). -->
+            <SelectorBar x:Name="RangeSelector" SelectionChanged="OnRangeSelectionChanged">
+                <SelectorBarItem Content="Live" IsSelected="True" />
+                <SelectorBarItem Content="1h" />
+                <SelectorBarItem Content="24h" />
+                <SelectorBarItem Content="7d" />
+                <SelectorBarItem Content="30d" />
+            </SelectorBar>
+
+            <!-- KPI cards (§1.1: the live value is the largest element). -->
+            <Grid ColumnSpacing="8" RowSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Border Style="{StaticResource ArgusCard}">
+                    <StackPanel Spacing="2">
+                        <TextBlock Style="{StaticResource ArgusMetricLabel}" Text="CPU" />
+                        <TextBlock Style="{StaticResource ArgusMetricValue}"
+                                   Foreground="{ThemeResource AccentFillColorDefaultBrush}"
+                                   Text="{x:Bind app:TelemetryFormat.CpuPercent(Runtime.LatestSnapshot), Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Grid.Column="1" Style="{StaticResource ArgusCard}">
+                    <StackPanel Spacing="2">
+                        <TextBlock Style="{StaticResource ArgusMetricLabel}" Text="Memory" />
+                        <TextBlock Style="{StaticResource ArgusMetricValue}"
+                                   Text="{x:Bind app:TelemetryFormat.MemoryUsedOverTotal(Runtime.LatestSnapshot), Mode=OneWay}" />
+                        <!-- Pressure text badge: colour is never the only signal (§1.3). -->
+                        <TextBlock Typography.NumeralAlignment="Tabular"
+                                   FontSize="13"
+                                   Foreground="{x:Bind app:TelemetryFormat.PressureBrush(Runtime.LatestSnapshot), Mode=OneWay}"
+                                   Text="{x:Bind app:TelemetryFormat.PressureText(Runtime.LatestSnapshot), Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Grid.Column="2" Style="{StaticResource ArgusCard}">
+                    <StackPanel Spacing="2">
+                        <TextBlock Style="{StaticResource ArgusMetricLabel}"
+                                   Foreground="{ThemeResource ArgusNetworkDownloadBrush}"
+                                   Text="↓ Download" />
+                        <TextBlock Style="{StaticResource ArgusMetricValue}"
+                                   Text="{x:Bind app:TelemetryFormat.NetworkDown(Runtime.LatestSnapshot), Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Grid.Column="3" Style="{StaticResource ArgusCard}">
+                    <StackPanel Spacing="2">
+                        <TextBlock Style="{StaticResource ArgusMetricLabel}"
+                                   Foreground="{ThemeResource ArgusNetworkUploadBrush}"
+                                   Text="↑ Upload" />
+                        <TextBlock Style="{StaticResource ArgusMetricValue}"
+                                   Text="{x:Bind app:TelemetryFormat.NetworkUp(Runtime.LatestSnapshot), Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- History summary (charts carry a text summary — §1.4). -->
+            <Border Style="{StaticResource ArgusCard}">
+                <StackPanel Spacing="4">
+                    <TextBlock Style="{StaticResource ArgusMetricLabel}" Text="History (selected range)" />
+                    <TextBlock Typography.NumeralAlignment="Tabular"
+                               FontSize="14"
+                               Text="{x:Bind app:TelemetryFormat.HistorySummary(Runtime.HistoryPoints), Mode=OneWay}" />
+                    <TextBlock FontSize="12"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                               Text="CPU average / peak and network average over the selected range. Chart plot lands with the Fluent charting pass." />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

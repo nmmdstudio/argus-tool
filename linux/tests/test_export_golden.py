@@ -3,11 +3,11 @@
 The fixtures under shared/specs/fixtures/ are the byte-level contract defined
 by the Swift (ArgusCore) exporter. Python must match the CSV byte-for-byte,
 and match the JSON envelope's structure, keys, and sample values after
-normalizing the allowed-varying fields: ``generated_at`` (pinned in the
-fixture), ``host.platform`` (``"linux"`` vs ``"macos"``), and — as a known
-deviation of the frozen ``argus_linux`` models — explicit JSON ``null`` for
-unsampled optional metrics where the locked contract (and Swift) omit the key.
-Both encodings decode identically; see the fixture-omission assertions below.
+normalizing the only allowed-varying fields: ``generated_at`` (pinned in the
+fixture) and ``host.platform`` (``"linux"`` vs ``"macos"``). Unsampled
+optional metrics are omitted keys on the wire (export-v1 §3) — the same
+encodeIfPresent behaviour as the Swift exporter — so sample objects compare
+directly, with no null-stripping normalization.
 """
 
 import json
@@ -55,21 +55,11 @@ def golden_snapshots():
     return [full, minimal]
 
 
-def _strip_nulls(value):
-    """Recursively drop keys mapped to JSON null (normalizes the known
-    Python-models deviation: nulls where the locked contract omits the key)."""
-    if isinstance(value, dict):
-        return {key: _strip_nulls(item) for key, item in value.items() if item is not None}
-    if isinstance(value, list):
-        return [_strip_nulls(item) for item in value]
-    return value
-
-
 def _canonical(envelope):
     """Neutralize the allowed-varying fields, then re-dump with the shared
     compact+sorted encoding so equality is byte-precise over the rest."""
-    normalized = _strip_nulls(envelope)
-    normalized["host"]["platform"] = "macos"
+    normalized = dict(envelope)
+    normalized["host"] = dict(envelope["host"], platform="macos")
     normalized["generated_at"] = "<generated-at>"
     return json.dumps(normalized, sort_keys=True, separators=(",", ":"))
 
@@ -99,9 +89,14 @@ class ExportGoldenFixtureTests(unittest.TestCase):
         self.assertEqual(produced["version"], fixture["version"])
         self.assertEqual(produced["tier"], fixture["tier"])
         self.assertEqual(produced["window"], fixture["window"])
-        # Sample objects are value-identical to the Swift output once the
-        # known null-vs-omitted deviation is normalized.
-        self.assertEqual(_strip_nulls(produced["samples"]), fixture["samples"])
+        # Sample objects are value-identical to the Swift output: unsampled
+        # optionals are omitted keys (export-v1 §3), so equality is direct.
+        self.assertEqual(produced["samples"], fixture["samples"])
+        produced_full, produced_minimal = produced["samples"]
+        # Omitted keys, not explicit nulls and not 0 — asserted directly.
+        for key in ("gpu", "npu", "thermal", "brightness"):
+            self.assertIn(key, produced_full)
+            self.assertNotIn(key, produced_minimal)
         self.assertEqual(produced["host"]["argus_version"], fixture["host"]["argus_version"])
         # The only two envelope fields allowed to differ between platforms.
         self.assertEqual(fixture["host"]["platform"], "macos")

@@ -1,304 +1,269 @@
 import AppKit
 import ArgusCore
-import Charts
 import SwiftUI
 
-/// The 360×560 quick-glance popover anchored to the menu-bar icon.
-/// Functional chrome uses Liquid Glass (macOS 26+) / Material fallback;
-/// metric cards and port rows stay crisp and solid for legibility.
+/// The 360×560 quick-glance popover anchored to the menu-bar icon
+/// (SYSTEM.md §3.2): header with status word, 2×3 metric grid, Needs attention,
+/// up to five listening ports with inline stop confirmation, and a footer.
 struct QuickPopoverView: View {
     @Bindable var runtime: AppRuntime
     let openDashboard: () -> Void
 
     var body: some View {
-        ZStack {
-            ArgusMacAmbientBackground()
-
-            VStack(spacing: 12) {
-                headerBar
-                metricsGrid
-                portsSection
-                footerBar
-            }
-            .padding(14)
+        VStack(spacing: ArgusTheme.Space.sm) {
+            headerBar
+            metricsPanel
+            needsAttentionPanel
+            listeningPanel
+            footerBar
         }
+        .padding(ArgusTheme.Space.md)
+        .background(ArgusTheme.surfaceBase)
         .frame(width: 360, height: 560)
-        .alert(
-            "Stop System Process?",
-            isPresented: Binding(
-                get: { runtime.pendingSystemStop != nil },
-                set: { if !$0 { runtime.pendingSystemStop = nil } }
-            ),
-            presenting: runtime.pendingSystemStop
-        ) { entry in
-            Button("Stop \(entry.processName)", role: .destructive) {
-                runtime.stopPort(entry, confirmedSystem: true)
-            }
-            Button("Cancel", role: .cancel) {
-                runtime.pendingSystemStop = nil
-            }
-        } message: { entry in
-            Text("\(entry.processName) (PID \(entry.pid), port \(entry.port)) looks like a system or desktop process. Send SIGTERM anyway?")
-        }
+    }
+
+    // MARK: Header (host + status word + compact dashboard button)
+
+    private var hostStatus: ArgusStatusIndicator.State {
+        if runtime.hostError != nil { return .down }
+        return runtime.latestSnapshot != nil ? .ok : .unknown
     }
 
     private var headerBar: some View {
-        ArgusGlassContainer(spacing: 8) {
-            HStack(spacing: 8) {
-                Label("Argus", systemImage: "gauge.with.dots.needle.67percent")
+        HStack(spacing: ArgusTheme.Space.sm) {
+            VStack(alignment: .leading, spacing: ArgusTheme.Space.xs) {
+                Text(runtime.hostName)
                     .font(.headline)
-
-                if runtime.isHostModeEnabled {
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(.green)
-                            .frame(width: 6, height: 6)
-                        Text(runtime.connectedViewers > 0 ? "Live · \(runtime.connectedViewers)" : "Host")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .argusGlassSurface(in: Capsule(), tint: .green)
-                }
-
-                if !runtime.outdatedPackages.isEmpty {
-                    Button {
-                        openDashboard()
-                    } label: {
-                        Label("\(runtime.outdatedPackages.count)", systemImage: "arrow.triangle.2.circlepath")
-                            .font(.caption2.monospacedDigit().weight(.semibold))
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
-                    .argusGlassSurface(in: Capsule(), tint: .orange, interactive: true)
-                    .help("\(runtime.outdatedPackages.count) outdated Homebrew package(s)")
-                }
-
-                Spacer()
-
-                Button("Dashboard") {
-                    openDashboard()
-                }
-                .argusGlassButtonStyle(prominent: true)
+                ArgusStatusIndicator(state: hostStatus)
+            }
+            Spacer()
+            Button("Dashboard", action: openDashboard)
+                .buttonStyle(.borderedProminent)
                 .controlSize(.small)
-            }
         }
     }
 
-    private var metricsGrid: some View {
+    // MARK: 2×3 metrics grid
+
+    private var metricsPanel: some View {
+        let snap = runtime.latestSnapshot
         let recent = Array(runtime.history.suffix(60))
-        return Grid(horizontalSpacing: 10, verticalSpacing: 10) {
-            GridRow {
-                PopoverMetricCard(
-                    title: "CPU",
-                    value: runtime.latestSnapshot.map { String(format: "%.1f%%", $0.cpu.usagePercent) } ?? "—",
-                    subtitle: "Total utilization",
-                    tint: ArgusPalette.cpu,
-                    series: recent.enumerated().map { (idx: $0.offset, value: $0.element.cpu.usagePercent) }
-                )
-
-                PopoverMetricCard(
-                    title: "Memory",
-                    value: runtime.latestSnapshot.map { String(format: "%.0f%%", TelemetryFormat.memoryPercent($0.memory)) } ?? "—",
-                    subtitle: runtime.latestSnapshot.map {
-                        "\(TelemetryFormat.gigabytes($0.memory.usedBytes)) / \(TelemetryFormat.gigabytes($0.memory.totalBytes))"
-                    } ?? "—",
-                    tint: ArgusPalette.memoryPressure(runtime.latestSnapshot?.memory.pressure),
-                    series: recent.enumerated().map { (idx: $0.offset, value: TelemetryFormat.memoryPercent($0.element.memory)) }
-                )
-            }
-
-            GridRow {
-                PopoverSimpleCard(
-                    title: "Network",
-                    primary: runtime.latestSnapshot.map { "↓ \(TelemetryFormat.bytesPerSecond($0.network.bytesPerSecondIn))" } ?? "↓ —",
-                    secondary: runtime.latestSnapshot.map { "↑ \(TelemetryFormat.bytesPerSecond($0.network.bytesPerSecondOut))" } ?? "↑ —",
-                    symbol: "arrow.up.arrow.down",
-                    tint: ArgusPalette.netDownload
-                )
-
-                PopoverSimpleCard(
-                    title: "Sensors",
-                    primary: runtime.latestSnapshot?.thermal.map { String(format: "%.1f °C", $0.celsius) } ?? "Temp —",
-                    secondary: gpuAndBrightnessLine,
-                    symbol: "thermometer.medium",
-                    tint: ArgusPalette.thermal
-                )
+        return ArgusPanel(padding: ArgusTheme.Space.sm) {
+            Grid(alignment: .topLeading, horizontalSpacing: ArgusTheme.Space.md, verticalSpacing: ArgusTheme.Space.sm) {
+                GridRow {
+                    ArgusMetric(
+                        label: "CPU",
+                        value: snap.map { String(format: "%.1f", $0.cpu.usagePercent) } ?? "—",
+                        unit: "%",
+                        detail: "Total",
+                        hue: ArgusTheme.cpu,
+                        series: recent.map(\.cpu.usagePercent)
+                    )
+                    memoryMetric(snap: snap, recent: recent)
+                }
+                GridRow {
+                    ArgusMetric(
+                        label: "GPU",
+                        value: snap?.gpu.map { String(format: "%.1f", $0.usagePercent) } ?? "—",
+                        unit: "%",
+                        detail: "Integrated",
+                        hue: ArgusTheme.gpu,
+                        series: recent.compactMap(\.gpu?.usagePercent)
+                    )
+                    networkMetric(snap: snap, recent: recent)
+                }
+                GridRow {
+                    ArgusMetric(
+                        label: "Temp",
+                        value: snap?.thermal.map { String(format: "%.1f", $0.celsius) } ?? "—",
+                        unit: "°C",
+                        detail: snap?.thermal?.sensor,
+                        hue: ArgusTheme.temperature,
+                        series: recent.compactMap(\.thermal?.celsius)
+                    )
+                    ArgusMetric(
+                        label: "AI",
+                        value: "—",
+                        unit: "tok/s",
+                        detail: "Milestone 9"
+                    )
+                }
             }
         }
     }
 
-    private var gpuAndBrightnessLine: String {
-        let gpu = runtime.latestSnapshot?.gpu.map { String(format: "GPU %.0f%%", $0.usagePercent) } ?? "GPU —"
-        if let brightness = runtime.latestSnapshot?.brightness {
-            return String(format: "%@ · ☀ %.0f%%", gpu, brightness.level * 100)
-        }
-        return gpu
+    private func memoryMetric(snap: SystemSnapshot?, recent: [SystemSnapshot]) -> some View {
+        ArgusMetric(
+            label: "Memory",
+            value: snap.map { String(format: "%.0f", TelemetryFormat.memoryPercent($0.memory)) } ?? "—",
+            unit: "%",
+            detail: snap.map {
+                "\(TelemetryFormat.gigabytes($0.memory.usedBytes)) of \(TelemetryFormat.gigabytes($0.memory.totalBytes))"
+            },
+            hue: ArgusTheme.memory,
+            series: recent.map { TelemetryFormat.memoryPercent($0.memory) },
+            valueState: valueState(for: snap?.memory.pressure)
+        )
     }
 
-    private var portsSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("Listening Ports")
+    private func networkMetric(snap: SystemSnapshot?, recent: [SystemSnapshot]) -> some View {
+        let rate = snap.map { rateParts(bytes: $0.network.bytesPerSecondIn) } ?? (value: "—", unit: "")
+        return ArgusMetric(
+            label: "Network",
+            value: rate.value,
+            unit: rate.unit,
+            detail: snap.map { "↑ \(TelemetryFormat.bytesPerSecond($0.network.bytesPerSecondOut))" },
+            hue: ArgusTheme.network,
+            series: recent.map { Double($0.network.bytesPerSecondIn) }
+        )
+    }
+
+    private func valueState(for pressure: MemoryMetrics.Pressure?) -> ArgusTheme.ValueState {
+        switch pressure {
+        case .critical: .bad
+        case .warning: .warn
+        default: .normal
+        }
+    }
+
+    /// Split a byte rate into value + unit so the unit can render a step lighter.
+    private func rateParts(bytes: Int) -> (value: String, unit: String) {
+        let value = Double(max(bytes, 0))
+        if value < 1_048_576 {
+            return (String(format: "%.0f", value / 1024), "KB/s")
+        }
+        return (String(format: "%.1f", value / 1_048_576), "MB/s")
+    }
+
+    // MARK: Needs attention (max 3 rows, or nothing)
+
+    private var needsAttentionPanel: some View {
+        ArgusPanel(padding: ArgusTheme.Space.sm) {
+            VStack(alignment: .leading, spacing: ArgusTheme.Space.xs) {
+                Text("Needs attention")
                     .font(.subheadline.weight(.semibold))
-                Text("\(runtime.ports.count)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(.quaternary, in: Capsule())
-                Spacer()
-            }
-
-            if let msg = runtime.lastActionMessage {
-                Text(msg)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-
-            ScrollView {
-                LazyVStack(spacing: 6) {
-                    if runtime.ports.isEmpty {
-                        Text("No listening sockets detected.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.vertical, 24)
-                    } else {
-                        ForEach(runtime.ports.prefix(40)) { entry in
-                            ArgusContentCard(padding: 8) {
-                                HStack(spacing: 8) {
-                                    Text(":\(entry.port)")
-                                        .font(.caption.monospacedDigit().weight(.semibold))
-                                        .frame(width: 54, alignment: .leading)
-
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(entry.project ?? entry.processName)
-                                            .font(.caption.weight(.medium))
-                                            .lineLimit(1)
-                                        Text("\(entry.processName) · \(entry.transport.rawValue.uppercased()) · pid \(entry.pid)")
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                    }
-
-                                    Spacer()
-
-                                    Button {
-                                        runtime.stopPort(entry)
-                                    } label: {
-                                        Image(systemName: "stop.circle.fill")
-                                            .foregroundStyle(.red.opacity(0.85))
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help("Send SIGTERM to \(entry.processName)")
-                                }
-                            }
+                if runtime.needsAttentionItems.isEmpty {
+                    Text("Nothing needs you.")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                } else {
+                    ForEach(Array(runtime.needsAttentionItems.prefix(3).enumerated()), id: \.offset) { _, item in
+                        HStack(alignment: .top, spacing: ArgusTheme.Space.xs) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.caption2)
+                                .foregroundStyle(ArgusTheme.warn)
+                            Text(item)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
                         }
                     }
                 }
             }
-            .argusSoftScrollEdge()
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    // MARK: Listening ports (max 5, hairline rows, inline stop confirm)
+
+    private var listeningPanel: some View {
+        ArgusPanel(padding: ArgusTheme.Space.sm) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: ArgusTheme.Space.xs) {
+                    Text("Listening")
+                        .font(.subheadline.weight(.semibold))
+                    Text("\(runtime.ports.count)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                    Spacer()
+                }
+                .padding(.bottom, ArgusTheme.Space.xs)
+
+                if runtime.ports.isEmpty {
+                    Text("No listening sockets detected.")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .padding(.vertical, ArgusTheme.Space.md)
+                        .frame(maxWidth: .infinity)
+                } else {
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            ForEach(Array(runtime.ports.prefix(5).enumerated()), id: \.element.id) { index, entry in
+                                if index > 0 {
+                                    Divider()
+                                }
+                                portRow(entry)
+                            }
+                        }
+                    }
+                    .argusSoftScrollEdge()
+                }
+
+                if let message = runtime.lastActionMessage {
+                    Text(message)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .padding(.top, ArgusTheme.Space.xs)
+                }
+            }
         }
         .frame(maxHeight: .infinity)
     }
 
-    private var footerBar: some View {
-        ArgusGlassContainer(spacing: 8) {
-            HStack {
-                Toggle("Host Mode", isOn: Binding(
-                    get: { runtime.isHostModeEnabled },
-                    set: { runtime.setHostMode(enabled: $0) }
-                ))
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .font(.caption)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .argusGlassSurface(in: Capsule())
-
-                Spacer()
-
-                Button("Quit") {
-                    runtime.shutdown()
-                    NSApp.terminate(nil)
-                }
-                .argusGlassButtonStyle(prominent: false)
-                .controlSize(.small)
-            }
-        }
-    }
-}
-
-private struct PopoverMetricCard: View {
-    let title: String
-    let value: String
-    let subtitle: String
-    let tint: Color
-    let series: [(idx: Int, value: Double)]
-
-    var body: some View {
-        ArgusContentCard(padding: 10) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(title)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
+    private func portRow(_ entry: PortEntry) -> some View {
+        Group {
+            if runtime.inlineConfirmStopPID == entry.pid {
+                ArgusInlineConfirm(
+                    name: entry.processName,
+                    pid: entry.pid,
+                    onStop: { runtime.stopPort(entry, confirmedSystem: true) },
+                    onCancel: { runtime.inlineConfirmStopPID = nil }
+                )
+                .padding(.vertical, ArgusTheme.Space.xs)
+            } else {
+                HStack(spacing: ArgusTheme.Space.sm) {
+                    Text(verbatim: ":\(entry.port)")
+                        .font(.callout.monospaced().weight(.medium))
+                        .frame(width: 52, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(entry.project ?? entry.processName)
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                        Text(verbatim: "\(entry.processName) · pid \(entry.pid)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                     Spacer()
-                    Text(value)
-                        .font(.title3.monospacedDigit().weight(.semibold))
+                    ArgusNeutralTag(text: entry.transport == .tcp ? "TCP" : "UDP")
+                    Button("Stop") {
+                        runtime.inlineConfirmStopPID = entry.pid
+                    }
+                    .foregroundStyle(ArgusTheme.bad)
+                    .buttonStyle(.plain)
+                    .controlSize(.small)
                 }
-                Chart(series, id: \.idx) { point in
-                    AreaMark(
-                        x: .value("T", point.idx),
-                        y: .value(title, point.value)
-                    )
-                    .foregroundStyle(tint.opacity(0.18))
-                    LineMark(
-                        x: .value("T", point.idx),
-                        y: .value(title, point.value)
-                    )
-                    .foregroundStyle(tint)
-                    .lineStyle(StrokeStyle(lineWidth: 1.5))
-                }
-                .chartYScale(domain: 0...100)
-                .chartXAxis(.hidden)
-                .chartYAxis(.hidden)
-                .frame(height: 36)
-
-                Text(subtitle)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                .padding(.vertical, ArgusTheme.Space.xs)
             }
         }
     }
-}
 
-private struct PopoverSimpleCard: View {
-    let title: String
-    let primary: String
-    let secondary: String
-    let symbol: String
-    let tint: Color
+    // MARK: Footer
 
-    var body: some View {
-        ArgusContentCard(padding: 10) {
-            VStack(alignment: .leading, spacing: 4) {
-                Label(title, systemImage: symbol)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(tint)
-                Text(primary)
-                    .font(.callout.monospacedDigit().weight(.semibold))
-                    .lineLimit(1)
-                Text(secondary)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+    private var footerBar: some View {
+        HStack(spacing: ArgusTheme.Space.sm) {
+            SettingsLink {
+                Text("Settings")
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Spacer()
+
+            Button("Open Dashboard", action: openDashboard)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
         }
     }
 }

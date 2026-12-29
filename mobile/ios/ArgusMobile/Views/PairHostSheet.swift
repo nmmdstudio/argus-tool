@@ -41,7 +41,7 @@ struct PairHostSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                VStack(spacing: 12) {
+                VStack(spacing: ArgusTheme.Space.md) {
                     if let discovered {
                         discoveredHint(for: discovered)
                     }
@@ -53,7 +53,7 @@ struct PairHostSheet: View {
                     .pickerStyle(.segmented)
                 }
                 .padding(.horizontal)
-                .padding(.vertical, 12)
+                .padding(.vertical, ArgusTheme.Space.md)
 
                 switch mode {
                 case .scan:
@@ -168,8 +168,8 @@ struct PairHostSheet: View {
                 .foregroundStyle(.tint)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .argusContentCard(cornerRadius: 14)
+        .padding(ArgusTheme.Space.md)
+        .argusContentCard()
     }
 
     private func errorLabel(_ message: String) -> some View {

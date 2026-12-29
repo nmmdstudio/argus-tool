@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Argus.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:views="using:Argus.App.Views"
+    mc:Ignorable="d"
+    Title="Argus">
+
+    <Grid x:Name="RootLayout">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <!-- TitleBar control (Windows App SDK 1.7+ API floor) -->
+            <RowDefinition Height="*" />
+            <!-- NavigationView + content -->
+        </Grid.RowDefinitions>
+
+        <!--
+          Title bar (DESIGN.md §3.1): app icon and title, an AutoSuggestBox in
+          the content area; interactive content is excluded from the drag
+          region by the TitleBar control itself. No custom-drawn caption
+          buttons — the system caption buttons stay.
+        -->
+        <TitleBar
+            x:Name="RootTitleBar"
+            Grid.Row="0"
+            Title="Argus"
+            IsPaneButtonVisible="False">
+            <TitleBar.IconSource>
+                <FontIconSource Glyph="&#xE80F;" />
+            </TitleBar.IconSource>
+            <TitleBar.Content>
+                <AutoSuggestBox
+                    x:Name="SearchBox"
+                    QueryIcon="Find"
+                    PlaceholderText="Search ports, hosts, settings"
+                    Width="280"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Center"
+                    Margin="0,0,12,0" />
+            </TitleBar.Content>
+        </TitleBar>
+
+        <!--
+          Left NavigationView (DESIGN.md §3.1): expanded at wide widths,
+          compact below ~1008px, minimal below ~641px (PaneDisplayMode=Auto).
+          Items: Overview, Hardware, Ports, Updates, Fleet, Remote / Host;
+          Settings lives in the pane footer.
+        -->
+        <NavigationView
+            x:Name="RootNav"
+            Grid.Row="1"
+            PaneDisplayMode="Auto"
+            IsBackButtonVisible="Collapsed"
+            IsSettingsVisible="True"
+            SelectionFollowsFocus="Enabled"
+            ItemInvoked="OnNavItemInvoked">
+            <NavigationView.MenuItems>
+                <NavigationViewItem x:Name="NavOverview" Content="Overview" Tag="overview">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE80F;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavHardware" Content="Hardware" Tag="hardware">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE772;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavPorts" Content="Ports" Tag="ports">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE8AF;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavUpdates" Content="Updates" Tag="updates">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE895;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavFleet" Content="Fleet" Tag="fleet">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE71D;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavRemoteHost" Content="Remote / Host" Tag="remotehost">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE8FD;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.MenuItems>
+
+            <Frame x:Name="ContentFrame" />
+        </NavigationView>
+    </Grid>
+</Window>
